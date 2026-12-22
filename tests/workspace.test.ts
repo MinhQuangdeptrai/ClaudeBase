@@ -227,3 +227,50 @@ test('message mapping preserves tool identity, redacts secrets and excludes priv
   assert.equal(containsText({ content: [{ type: 'text', text: 'UTF-8 你好' }] }, 'utf-8 你好'), true)
   assert.equal(containsText({ content: 'API_KEY=fake_secret_value' }, 'fake_secret_value'), false)
 })
+import { overview, branch, snapshot, compare } from '../src/review-worker.js'
+test('turn deltas exclude earlier edits, do not touch index and track committed renames', async (t) => {
+  const cwd = await temporary(t)
+  const repo = (...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { windowsHide: true })
+  repo('init', '-q', '-b', 'main')
+  const save = () =>
+    repo(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'test',
+    )
+  const path = join(cwd, 'code.txt')
+  await writeFile(path, 'alpha\n')
+  await writeFile(join(cwd, 'old'), 'abc\n')
+  repo('add', '.')
+  save()
+  repo('switch', '-qc', 'feature')
+  repo('mv', 'old', 'new')
+  save()
+  const refs = await branch(cwd)
+  assert.equal(refs.changes[0]?.old, 'old')
+  assert.equal(refs.changes[0]?.path, 'new')
+  await writeFile(path, 'alpha\nbefore\n')
+  await writeFile(join(cwd, 'kept'), 'untouched')
+  const index = join(cwd, '.git', 'index')
+  const bytes = await readFile(index)
+  const before = await snapshot(cwd)
+  await appendFile(path, 'after\n')
+  await writeFile(join(cwd, 'bin'), Buffer.from([0, 1]))
+  await rm(join(cwd, 'new'))
+  const full = await overview(cwd)
+  assert.equal(full.changes.find((c) => c.path === 'code.txt')?.plus, 2)
+  assert.equal(full.changes.find((c) => c.path === 'kept')?.plus, 1)
+  const last = await compare(cwd, before)
+  assert.equal(last.changes.length, 3)
+  const code = last.changes.find((c) => c.path === 'code.txt')
+  assert.equal(code?.plus, 1)
+  assert.doesNotMatch(code?.patch || '', /\+before/)
+  assert.equal(last.changes.find((c) => c.path === 'new')?.minus, 1)
+  assert.deepEqual(await readFile(index), bytes)
+})

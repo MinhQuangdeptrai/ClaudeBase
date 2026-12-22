@@ -26,6 +26,7 @@ export type Chat = {
   turn?: { started: number; tool?: { at: number; name: string; file: string } }
   usage?: Usage
   total?: Usage
+  review?: import('./shared').Git
   confirmedUltra?: boolean
 }
 export function chat(cwd: string, s?: Session): Chat {
@@ -49,6 +50,9 @@ export const active = (c: Chat) => c.status === 'running' || c.status === 'stopp
 export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
   switch (e.type) {
+    case 'review':
+      c.review = e.value
+      break
     case 'waiting':
       c.waiting = e.value
       break

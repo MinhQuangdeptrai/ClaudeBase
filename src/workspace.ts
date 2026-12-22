@@ -125,7 +125,7 @@ function gitBinary() {
   }
   throw Object.assign(new Error('Git is unavailable.'), { code: 'ENOENT' })
 }
-async function runGit(cwd: string, ...args: string[]) {
+export async function runGit(cwd: string, ...args: string[]) {
   // Keep process cwd independent of the project so Windows cannot select a
   // git.exe dropped into the open folder. Pathspecs must remain literal.
   const env: NodeJS.ProcessEnv = {
@@ -228,7 +228,7 @@ async function previewNewFile(cwd: string, path: string) {
   }
 }
 
-export async function diff(cwd: string, path: string): Promise<string> {
+export async function diff(cwd: string, path: string, base?: string, old?: string): Promise<string> {
   const full = projectPath(cwd, path)
   const local = inside(cwd, full).split(sep).join('/')
   if (
@@ -238,6 +238,25 @@ export async function diff(cwd: string, path: string): Promise<string> {
   )
     return 'This file may contain credentials. Open it in your editor to review.'
   try {
+    if (base) {
+      if (!/^[a-f0-9]{40,64}$/.test(base)) throw Error()
+      if (old) projectPath(cwd, old)
+      const patch = await runGit(
+        cwd,
+        'diff',
+        '--relative',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        '-M',
+        base,
+        'HEAD',
+        '--',
+        local,
+        ...(old ? [old] : []),
+      )
+      return patch.length > 524288 ? 'Large diff. Review in Git.' : redact(patch)
+    }
     const change = await runGit(cwd, ...status, '--', local)
     if (!change) return 'No pending change for this file. Refresh Git status.'
     if (change.startsWith('?? ')) return await previewNewFile(cwd, local)

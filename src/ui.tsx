@@ -41,6 +41,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { chat, receive, active, age, basename, type Chat } from './state'
+import { Review, Stats } from './Review'
 import { Messages, Approve, CopyText } from './messages'
 import type { Prefs, Theme } from './api'
 import type { Run, Session, Git } from './shared'
@@ -129,8 +130,6 @@ function App() {
   const [drag, setDrag] = useState(false)
   const [view, setView] = useState('')
   const [err, error] = useState('')
-  const [file, setFile] = useState('')
-  const [patch, setPatch] = useState('')
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
   const [showClawd, setShowClawd] = useState(() => localStorage.getItem('clawd.hidden') !== 'true')
@@ -288,7 +287,7 @@ function App() {
     query('')
     setList([])
     setGit(undefined)
-    setFile('')
+    setGit(undefined)
     setMode('manual')
     if (!path) {
       void api.discover().then(setRecent)
@@ -369,6 +368,7 @@ function App() {
     x.photos = []
     if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
     x.status = 'running'
+    x.review = undefined
     x.info = undefined
     x.usage = undefined
     x.draft = ''
@@ -513,22 +513,6 @@ function App() {
       valid = false
     }
   }, [cwd, rev])
-  useEffect(() => {
-    if (!file || !cwd) return
-    let valid = true
-    setPatch('Loading…')
-    api
-      .diff(cwd, file)
-      .then((v) => {
-        if (valid) setPatch(v)
-      })
-      .catch((e) => {
-        if (valid) setPatch(clean(e))
-      })
-    return () => {
-      valid = false
-    }
-  }, [file, cwd, rev])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || (e.target as HTMLElement)?.closest?.('.toolbody')) return
@@ -829,7 +813,7 @@ function App() {
             }}
           >
             <GitBranch />
-            {git.branch}
+            {git.branch} <Stats items={git.changes} />
           </button>
         )}
       </div>
@@ -1140,6 +1124,18 @@ function App() {
                       />
                       {active(c) && <Stream chat={c} follow={follow} />}
                       {active(c) && <Progress chat={c} />}
+                      {!!c.review?.changes.length && (
+                        <div className="resultCard">
+                          <FileCode2 />
+                          <span
+                            data-file={c.review.changes.length === 1 ? c.review.changes[0].path : undefined}
+                          >
+                            {c.review.changes.length} files changed during turn
+                          </span>
+                          <Stats items={c.review.changes} />
+                          <button onClick={() => panels.open('Review', 'turn')}>View changes</button>
+                        </div>
+                      )}
                       {u && (
                         <div className="usage">
                           {[
@@ -1184,69 +1180,19 @@ function App() {
                 }
               }}
               review={
-                <section className="review">
-                  <header>
-                    Changes
-                    <button className="icon" onClick={refresh}>
-                      <RefreshCw />
-                    </button>
-                    <button
-                      title="Draft a review request"
-                      onClick={() => {
-                        draft('Review the current Git changes for bugs, regressions and missing tests.')
-                        if (panels.wide) panels.choose('')
-                      }}
-                    >
-                      <ScanSearch />
-                      Ask Claude
-                    </button>
-                  </header>
-                  <div className="paths">
-                    {!git?.changes.length && (
-                      <p>{git?.note || (git ? 'Working tree clean' : 'Reading changes…')}</p>
-                    )}
-                    {git?.changes.map((a) => (
-                      <button
-                        key={a.path}
-                        title={a.path}
-                        className={'row ' + (a.path === file ? 'selected' : '')}
-                        onClick={() => setFile(a.path)}
-                      >
-                        <FileCode2 />
-                        <span className="truncate">{a.path}</span>
-                        <b>{a.status}</b>
-                      </button>
-                    ))}
-                  </div>
-                  {file && (
-                    <>
-                      <header>
-                        <span className="truncate">{basename(file)}</span>
-                        <button className="icon" title="Open in editor" onClick={() => api.edit(cwd, file)}>
-                          <ArrowUpRight />
-                        </button>
-                      </header>
-                      <pre>
-                        {patch.split('\n').map((l, i) => (
-                          <div
-                            key={i}
-                            className={
-                              l.startsWith('+')
-                                ? 'add'
-                                : l.startsWith('-')
-                                  ? 'del'
-                                  : l.startsWith('@@')
-                                    ? 'hunk'
-                                    : ''
-                            }
-                          >
-                            {l || ' '}
-                          </div>
-                        ))}
-                      </pre>
-                    </>
-                  )}
-                </section>
+                <Review
+                  key={cwd}
+                  cwd={cwd}
+                  turn={c?.review}
+                  git={git}
+                  rev={rev}
+                  request={panels.active?.kind === 'Review' ? panels.active.request : undefined}
+                  refresh={refresh}
+                  ask={() => {
+                    draft('Review the current Git changes for bugs, regressions and missing tests.')
+                    if (panels.wide) panels.choose('')
+                  }}
+                />
               }
             />
           )}

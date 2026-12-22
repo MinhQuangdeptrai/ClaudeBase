@@ -285,3 +285,41 @@ select {
     display: none;
   }
 }
+.stats {
+  font:
+    11.5px Consolas,
+    monospace;
+  white-space: nowrap;
+}
+.stats b.green {
+  color: var(--good);
+}
+.stats b.red {
+  color: var(--bad);
+}
+.resultCard {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.resultCard button {
+  margin-left: auto;
+  background: var(--over);
+}
+.review header {
+  flex-wrap: wrap;
+}
+.review select {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: var(--rail);
+  border: 0;
+}

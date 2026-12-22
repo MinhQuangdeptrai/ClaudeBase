@@ -30,10 +30,17 @@ export interface History {
   total?: Usage
 }
 export interface Change {
+  plus?: number
+  minus?: number
+  patch?: string
+  old?: string
+  binary?: boolean
   path: string
   status: string
 }
 export interface Git {
+  base?: string
+  head?: string
   branch: string
   changes: Change[]
   note?: string
@@ -73,6 +80,7 @@ export interface Approval {
   reason?: string
 }
 export type EventData =
+  | { type: 'review'; value: Git }
   | { type: 'waiting'; value: boolean }
   | { type: 'permission'; value: string }
   | { type: 'entry'; entry: Entry }

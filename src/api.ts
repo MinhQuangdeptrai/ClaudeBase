@@ -52,8 +52,8 @@ export interface API {
   history(path: string, id: string, offset: number): Promise<History>
   picture(path: string, id: string, message: string, index: number): Promise<string>
   rename(path: string, id: string, title: string): Promise<void>
-  git(path: string): Promise<Git>
-  diff(path: string, file: string): Promise<string>
+  git(path: string, branch?: boolean): Promise<Git>
+  diff(path: string, file: string, base?: string, old?: string): Promise<string>
   edit(path: string, file: string): Promise<void>
   config(path: string, scope: 'user' | 'project' | 'local' | 'instructions' | 'mcp'): Promise<void>
   attach(path: string): Promise<string[]>

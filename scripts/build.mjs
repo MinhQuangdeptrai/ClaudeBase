@@ -19,7 +19,7 @@ await Promise.all([
   build({ ...shared, entryPoints: ['src/buddy-worker.ts'], format: 'esm' }),
   build({
     ...node,
-    entryPoints: ['src/main.ts', 'src/history-worker.ts', 'src/terminal.ts'],
+    entryPoints: ['src/main.ts', 'src/review-worker.ts', 'src/history-worker.ts', 'src/terminal.ts'],
     format: 'esm',
     outExtension: { '.js': '.mjs' },
   }),

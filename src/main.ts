@@ -14,6 +14,7 @@ import { listFiles, previewFile } from './files'
 import { TerminalService } from './terminal'
 import { PreviewBrowser } from './browser'
 import { serveBuddy } from './buddy-source'
+import * as review from './observations'
 import * as ws from './workspace'
 import type { API, Prefs } from './api'
 import type { RunEvent } from './shared'
@@ -108,11 +109,13 @@ async function available(cwd: string, id: string) {
   }
 }
 function event(e: RunEvent) {
+  if (e.type === 'init' || e.type === 'approval' || e.type === 'entry') review.initialized(e.id)
   if (e.type === 'entry' && e.entry.ultra && e.entry.messageId) {
     ultraReplies.add(replyKey(e.id, e.entry.messageId))
     modeChanged = true
   }
   if (e.type === 'end') {
+    void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
     if (modeChanged)
       try {
         writeFileSync(modesFile, JSON.stringify([...ultraReplies]))
@@ -322,8 +325,8 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
       busy.delete(cwd)
     }
   },
-  git: (cwd) => ws.git(root(cwd)),
-  diff: (cwd, file) => ws.diff(root(cwd), text(file, 32768)),
+  git: (cwd, branch) => review.overview(root(cwd), branch),
+  diff: (cwd, file, base, old) => ws.diff(root(cwd), text(file, 32768), base, old),
   async edit(cwd, file) {
     await editor(await ws.resolveFile(root(cwd), text(file, 32768)))
   },
@@ -414,6 +417,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
       save()
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
+      review.track(cwd, id)
       await engine.run({
         cwd,
         id,
@@ -427,6 +431,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
         ultracode: r.ultracode,
       })
     } catch (err) {
+      if (reserved) review.cancel(id)
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
         delete prefs.interrupted[cwd]
