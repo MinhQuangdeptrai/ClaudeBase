@@ -1,10 +1,28 @@
 # Delivery plan and investigation
 
 1. [x] Extract Hermes locally, inspect CLI help, settings sources and official protocol support. Establish contracts and a reproducible dependency lock.
-2. [ ] Execution. Confirm the installed executable receives a prompt, streams structured events and resumes its ID. Exercise approval, denial, cancellation and process cleanup.
-3. [ ] Workspaces. Read native sessions by project, page older messages, rename and search, inspect actual Git state and bound file access. Exercise real repositories and Unicode paths.
-4. [ ] Desktop. Exercise trust, new and existing chats, Markdown, activities, permissions, switching and settings through the sandboxed renderer. Check dark/light and compact layouts.
-5. [ ] Delivery. Build a self-contained Windows x64 application directory and ZIP, test the packaged executable, measure load and restart, record results and remaining gaps.
+2. [x] Execution. Confirm the installed executable receives a prompt, streams structured events and resumes its ID. Exercise approval, denial, cancellation and process cleanup.
+3. [x] Workspaces. Read native sessions by project, page older messages, rename and search, inspect actual Git state and bound file access. Exercise real repositories and Unicode paths.
+4. [x] Desktop. Exercise trust, new and existing chats, Markdown, activities, permissions, switching and settings through the sandboxed renderer. Check dark/light and compact layouts.
+5. [x] Delivery. Build a self-contained Windows x64 application directory and ZIP, test the packaged executable, measure load and restart, record results and remaining gaps.
+6. [x] Image support. Verify Claude receives real pixels on Vilao. Stage encrypted clipboard and file images, show previews, test multiple attachments and cleanup. See [verification](VERIFICATION.md) for exact coverage.
+
+## Implementation map
+
+The desktop is a thin CLI host. The only operations against Git are local read-only project inspection. There is no custom planner, agent runtime, model API, memory store or prompt for UI labels. The optional image path uses [native message blocks](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
+
+| Layer | Source | Responsibility |
+| --- | --- | --- |
+| Window | src/main.ts, api.ts, preload.ts | Single-instance lifecycle, frame checks, trusted folder picker, session admission, editor and console launch. Preferences contain paths, selected IDs, interrupted IDs, theme and model. |
+| Execution | src/engine.ts, supervisor.cs | Point SDK at installed Claude, translate events, forward the user's decision to the waiting CLI. See [execution](engine.md). |
+| Native history | src/history-worker.ts, workspace.ts, entries.ts | Read transcripts through the SDK outside the UI thread. Git and file actions are scoped to the chosen root. See [workspaces](workspace.md). |
+| Images | src/attachments.ts, images.ts | Decode for preview in the sandbox. Validate size and image signatures. Hold encrypted files under Electron's per-user profile with random identifiers tied to the session. |
+| Renderer | src/ui.tsx, messages.tsx, state.ts | Show only received events and local UI state. Render Markdown with raw HTML disabled. Block remote resources and navigation. No Node access. |
+| Distribution | scripts/build.mjs, package.mjs | Compile the desktop, preload and worker. Package the SDK separately from the installed CLI. Preserve runtime notices and build a portable ZIP. |
+
+## Maintenance
+
+Use the [build commands](../README.md) after any dependency or protocol change. Keep the CLI and SDK version pairing under test. Add an isolated provider case to tests/engine-native.test.ts before enabling a new native control. Add permission or cancellation regressions to tests/engine.test.ts and exercise the packaged UI in tests/desktop.ts. Do not promote test fixtures into the application bundle.
 
 ## Reference review
 
@@ -28,4 +46,3 @@ Official references
 - https://platform.claude.com/cookbook/claude-agent-sdk-05-building-a-session-browser
 - https://code.claude.com/docs/en/llm-gateway
 - https://www.electronjs.org/docs/latest/tutorial/security
-

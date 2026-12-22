@@ -1,0 +1,66 @@
+# ClaudeBase for Windows
+
+ClaudeBase is an independent graphical interface for your installed Claude Code. All model requests, context, permissions, tools, edits, hooks, skills, MCP and agent work remain in Claude Code.
+
+## Start
+
+1. Extract the entire **ClaudeBase-win32-x64.zip** archive. Double-click **ClaudeBase.exe** in the extracted folder. Keep the adjacent DLLs, resources and locales with it. This portable build is unsigned. No Node installation or development command is needed to use it.
+2. Make sure the native Windows **claude.exe** is installed and working for your account. The app checks your user installation and PATH. Open Settings to see the detected version and path.
+3. Select **Open folder** or a recent Claude project. Verify the full path in the trust dialog. Only approve folders whose project settings, hooks, tools and MCP servers you trust. Claude Code can run code with your account's access.
+4. Start a new session or choose a native session from the sidebar. Write a request and press Enter. Shift+Enter adds a line. The suggestion buttons only fill the input. They never submit it automatically.
+5. Open activity rows to inspect inputs and results. **Allow once** answers the pending Claude request. **Deny** refuses it. Existing Claude rules and hooks can act before this dialog. Read commands carefully. Redaction can hide sensitive parts of arguments.
+6. Use **Changes** to review Git status and text diffs, then click the arrow to open an existing project file in VS Code or Notepad. Changes include work from other applications. Use refresh after external edits.
+
+## Images
+
+Focus the prompt and paste a screenshot with **Ctrl+V**, drop image files onto the conversation, or click the **image icon** for a multi-file picker. Click a thumbnail to enlarge it. The × removes it. Use the paperclip for ordinary file references inside the project.
+
+Supported image types are PNG, JPEG, GIF and WebP. Treat animations as first-frame only. Use up to eight images per message, at most 5 MiB each, 15 MiB combined and 8,000 pixels per side. Large images may be resized by Claude Code. Individual gateways and models may impose smaller limits. Remove images or change the model if the provider rejects the request.
+
+Sending shares the images, including any embedded metadata, with Claude Code and its configured provider. No separate vision API or recognition service is involved. The app encrypts temporary copies and keeps the key only in memory. Successful completion, removal, forgetting a project or exit clears the corresponding temporary data. A failed or interrupted turn keeps attachments available for retry. Startup removes stale encrypted copies. Claude Code owns its native transcripts and media retention. History can show an attachment marker in place of a thumbnail.
+
+## Sessions and controls
+
+- **Ctrl+N** starts a new session. **Ctrl+K** searches the current project's session titles, IDs and conversation text. The pencil renames a saved native session. Refresh to pick up CLI changes. Load earlier messages for longer histories. Project minus buttons forget local trust and navigation metadata without deleting the project or Claude's data.
+- The stop square or **Esc** interrupts a running turn. Escape closes an open dialog or clears search first. Check for partial edits before resuming. Closing the app stops managed turns. Sent sessions return from Claude's own storage. Drafts are in memory until exit.
+- Independent project folders can run simultaneously. One managed turn or native console at a time is allowed per project. Avoid overlapping folders or opening the same session elsewhere.
+- **CLI default** inherits model selection. Choose an alias or a custom gateway model ID. **Ask before edits** uses Claude's standard policy. **Accept edits** allows supported file edits automatically. **Plan mode** requests Claude's native planning restrictions. The permission selector resets when switching workspaces.
+- The slash icon inserts a command. Inspect context with **/context** or ask the CLI to compact with **/compact**. These are explicit Claude operations and may consume tokens. Additional commands and skills come from the CLI initialization event. The app sends no discovery prompt.
+- **Ctrl+,** opens appearance, CLI details, and shortcuts to existing settings, hooks, instructions and MCP files. The terminal icon opens a separate interactive Claude Code window for login or terminal-only features. It resumes the selected saved session. Exit that window to release the project. Independent consoles remain open when the GUI closes.
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| CLI unavailable | Install or update the native Claude Code executable, then restart the app. A command shim alone is insufficient. |
+| Sign-in, 401, model or gateway error | Use the native console to check authentication. ClaudeBase inherits Claude settings and the environment including Vilao. If variables exist only in a shell profile, an Explorer launch may lack them. Use Claude's own persistent configuration or launch in that environment. Do not paste secrets into prompts. |
+| Missing session | Reopen the original folder and refresh. Native cleanup, a different config directory or an unavailable transcript can prevent recovery. Use native resume for unsupported sessions. |
+| No approval prompt | Existing rules, managed policy or hooks may already allow or deny the tool. Inspect the result. The app does not override those decisions. |
+| Blank changes list | Verify Git for Windows is available and this is a working tree. Large, binary and likely credential files have limited previews. |
+| Tool or background service ends between turns | Use the independent console for long-running tools. Each GUI submission owns a CLI process for that turn. |
+| Image issue | Try a smaller PNG with a vision-capable model. For file-manager clipboard entries use drag-and-drop or the image picker. Check free disk space. |
+| Interrupted or busy | Close other owners of the session. Refresh after the CLI has saved. Recheck files and explicitly continue. No edits are automatically undone. |
+
+## Build and verify
+
+Use Windows x64, Node.js 26 with npm, Git, Windows tar and the .NET Framework x64 compiler. The development and packaging scripts target Windows. From the source root run these PowerShell commands.
+
+```powershell
+npm ci
+npm start
+```
+
+Close the app before packaging. Electron downloads its runtime on first use. Use the following commands for validation and delivery.
+
+```powershell
+npm run typecheck
+$env:CLAUDEBASE_NATIVE_TEST = '1'
+npm test
+Remove-Item Env:CLAUDEBASE_NATIVE_TEST
+npm run package
+npm run test:desktop -- release/ClaudeBase/ClaudeBase.exe
+```
+
+The native and desktop tests require an installed Claude CLI. They isolate configuration and use a local test provider. They make no intentional calls to a paid model. The desktop test opens real windows and substitutes the project-selection and trust dialog responses. Without the opt-in variable, npm test skips the native provider test. The build produces release/ClaudeBase and release/ClaudeBase-win32-x64.zip.
+
+See [architecture and development](docs/PLAN.md), [execution](docs/engine.md), [workspaces](docs/workspace.md) and [verification](docs/VERIFICATION.md). The original ClaudeBase code is MIT licensed. The packaged folder includes Electron and Chromium notices and THIRD-PARTY.txt. The Anthropic SDK is subject to Anthropic's terms. Claude Code is installed separately. The Hermes archive was reviewed as a reference only.
