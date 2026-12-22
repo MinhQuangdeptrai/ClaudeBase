@@ -8,12 +8,21 @@ import { spawn } from 'node:child_process'
 import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
 import { Engine, detect } from './engine'
 import { Images } from './images'
+import { catalog } from './catalog'
+import { listFiles, previewFile } from './files'
+import { TerminalService } from './terminal'
+import { PreviewBrowser } from './browser'
 import * as ws from './workspace'
 import type { API, Prefs } from './api'
 import type { RunEvent } from './shared'
 const home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 const page = join(import.meta.dirname, 'index.html')
 let win: BrowserWindow
+let browser: PreviewBrowser
+let grant: { cwd: string; id: string } | undefined
+const ptys = new TerminalService((e) => {
+  if (!win.isDestroyed()) win.webContents.send('terminal', e)
+})
 let quitting = false
 let images: Images | undefined
 const prefsFile = join(app.getPath('userData'), 'preferences.json')
@@ -136,7 +145,55 @@ function theme() {
     height: 46,
   })
 }
-const api: Omit<API, 'onEvent'> = {
+const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
+  catalog: (cwd) => catalog(cwd ? root(cwd) : ''),
+  listFiles: (cwd, path) => listFiles(root(cwd), text(path, 32768)),
+  previewFile: (cwd, path) => previewFile(root(cwd), text(path, 32768)),
+  async browserBounds(b) {
+    browser.bounds(b)
+  },
+  async browser(action, url) {
+    await browser.action(action, url)
+  },
+  async terminalStart(cwd, cols, rows, claude) {
+    root(cwd)
+    check(!quitting)
+    if (claude) {
+      const d = await detect()
+      check(!d.error && d.path, d.error)
+      return ptys.start(root(cwd), cols, rows, d.path)
+    }
+    return ptys.start(cwd, cols, rows)
+  },
+  async terminalInput(id, data) {
+    ptys.input(uuid(id), text(data, 1024 * 1024))
+  },
+  async terminalResize(id, cols, rows) {
+    ptys.resize(uuid(id), cols, rows)
+  },
+  async terminalClose(id) {
+    ptys.close(uuid(id))
+  },
+  async fullAccess(cwd, id, enable) {
+    grant = undefined
+    if (enable !== true) return false
+    uuid(id)
+    root(cwd)
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      title: 'Full access',
+      message: 'Allow Claude Code to skip normal permission prompts?',
+      detail:
+        cwd +
+        '\n\nClaude Code can run commands, change or delete files, and access credentials with your Windows account privileges. This can affect files outside this project. Only enable this in an isolated environment you trust. Switching sessions or projects resets this selection.',
+      buttons: ['Cancel', 'Enable full access'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (response !== 1 || prefs.cwd !== cwd) return false
+    grant = { cwd, id }
+    return true
+  },
   async prefs() {
     return prefs
   },
@@ -186,11 +243,13 @@ const api: Omit<API, 'onEvent'> = {
       if (answer.response !== 1) return prefs
     }
     prefs.roots = [cwd, ...prefs.roots.filter((p) => p !== cwd)]
+    grant = undefined
     prefs.cwd = cwd
     save()
     return prefs
   },
   async forget(path) {
+    grant = undefined
     check(!busy.has(path) && !terminals.has(path), 'Close the active turn or console first.')
     prefs.roots = prefs.roots.filter((x) => x !== path)
     delete prefs.selected[path]
@@ -200,6 +259,7 @@ const api: Omit<API, 'onEvent'> = {
     return prefs
   },
   async select(path, id) {
+    if (grant?.id !== id || grant?.cwd !== path) grant = undefined
     prefs.selected[root(path)] = id ? uuid(id) : ''
     save()
   },
@@ -287,11 +347,15 @@ const api: Omit<API, 'onEvent'> = {
     const { cwd, id, mode, prompt, resume } = r
     check(
       !quitting &&
-        ['manual', 'plan', 'acceptEdits'].includes(mode) &&
+        ['manual', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions'].includes(mode) &&
         typeof resume === 'boolean' &&
         (text(prompt, 200000).trim() || r.imageIds?.length),
     )
     model(r.model)
+    if (mode === 'bypassPermissions')
+      check(grant?.id === id && grant.cwd === cwd, 'Confirm full access for this session first.')
+    check(r.effort === undefined || ['low', 'medium', 'high', 'xhigh', 'max'].includes(r.effort))
+    check(r.ultracode === undefined || typeof r.ultracode === 'boolean')
     check(!starting.has(uuid(id)), 'Session busy.')
     starting.add(id)
     let reserved = false
@@ -311,7 +375,17 @@ const api: Omit<API, 'onEvent'> = {
       save()
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
-      await engine.run({ cwd, id, mode, prompt, resume: !!native, model: r.model, images: blocks })
+      await engine.run({
+        cwd,
+        id,
+        mode,
+        prompt,
+        resume: !!native,
+        model: r.model,
+        images: blocks,
+        effort: r.effort,
+        ultracode: r.ultracode,
+      })
     } catch (err) {
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
@@ -366,6 +440,8 @@ else {
         devTools: !app.isPackaged,
       },
     })
+    browser = new PreviewBrowser(win)
+    win.on('close', () => browser.close())
     theme()
     nativeTheme.on('updated', theme)
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -387,6 +463,7 @@ else {
     if (quitting) return
     e.preventDefault()
     quitting = true
+    ptys.shutdown()
     engine.shutdown().finally(() => {
       try {
         images?.cleanup()

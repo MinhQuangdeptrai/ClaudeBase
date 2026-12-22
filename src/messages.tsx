@@ -182,7 +182,7 @@ function rowKey(e: Entry) {
 export function Messages({ rows, cwd }: { rows: Entry[]; cwd: string }) {
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
   const tools = new Set(rows.filter((e) => e.kind === 'tool').map((e) => e.toolId))
-  return rows.map((e, i) =>
+  return rows.map((e) =>
     e.kind === 'result' && tools.has(e.toolId) ? null : (
       <Row key={rowKey(e)} e={e} cwd={cwd} result={e.kind === 'tool' ? results.get(e.toolId) : undefined} />
     ),

@@ -1,0 +1,94 @@
+.file-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  font-size: 12.5px;
+}
+.file-view p {
+  color: var(--dim);
+  padding: 8px 15px;
+  margin: 0;
+  line-height: 1.7;
+}
+.file-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 12px 4px;
+  padding: 3px 4px 3px 10px;
+  color: var(--dim);
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.file-search:focus-within {
+  border-color: var(--dim);
+}
+.file-search input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+.file-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 10px 12px;
+}
+.file-subtree {
+  margin-left: 13px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
+}
+.file-entry {
+  width: 100%;
+  min-width: 115px;
+  gap: 6px;
+  font-weight: 440;
+  padding: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+.file-entry svg {
+  color: var(--dim);
+}
+.file-entry[aria-expanded] svg:nth-child(2) {
+  color: var(--brand);
+}
+.file-entry .file-arrow {
+  width: 12px;
+  flex: none;
+}
+.file-entry[aria-expanded='true'] .file-arrow {
+  transform: rotate(90deg);
+}
+.file-preview {
+  display: flex;
+  flex-direction: column;
+  height: 57%;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.file-preview.maximized {
+  height: 100%;
+}
+.file-preview header {
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 2px;
+}
+.file-preview header span {
+  direction: rtl;
+  text-align: left;
+  flex: 1;
+  user-select: text;
+}
+.file-preview pre {
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  flex: 1;
+}

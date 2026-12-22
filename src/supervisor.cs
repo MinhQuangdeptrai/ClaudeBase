@@ -101,14 +101,20 @@ internal static class Supervisor {
                 WaitForMultipleObjects(1, new[] { console.process }, true, UInt32.MaxValue);
                 return 0;
             }
-            using (var parent = Process.GetProcessById(Int32.Parse(args[0]))) {
+            bool pty = args[0].StartsWith("pty:", StringComparison.Ordinal);
+            using (var parent = Process.GetProcessById(Int32.Parse(pty ? args[0].Substring(4) : args[0]))) {
                 Contain();
                 if (parent.HasExited) return 1;
-                var startup = new Startup { size = Marshal.SizeOf(typeof(Startup)), flags = 0x100,
-                    stdin = Pipe(-10), stdout = Pipe(-11), stderr = Pipe(-12) };
+                var startup = new Startup { size = Marshal.SizeOf(typeof(Startup)) };
+                if (!pty) {
+                    startup.flags = 0x100;
+                    startup.stdin = Pipe(-10);
+                    startup.stdout = Pipe(-11);
+                    startup.stderr = Pipe(-12);
+                }
                 Child child;
                 if (!CreateProcess(args[1], Arguments(args), IntPtr.Zero, IntPtr.Zero, true,
-                        0x08000000, IntPtr.Zero, null, ref startup, out child)) throw new Win32Exception();
+                        pty ? 0u : 0x08000000u, IntPtr.Zero, null, ref startup, out child)) throw new Win32Exception();
                 int code;
                 // All native handles are process-scoped and close at launcher exit.
                 if (WaitForMultipleObjects(2, new[] { child.process, parent.Handle }, false, UInt32.MaxValue) == 0

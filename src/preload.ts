@@ -2,6 +2,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { API } from './api'
 const methods: (keyof API)[] = [
   'prefs',
+  'fullAccess',
+  'catalog',
+  'listFiles',
+  'previewFile',
+  'browserBounds',
+  'browser',
+  'terminalStart',
+  'terminalInput',
+  'terminalResize',
+  'terminalClose',
   'image',
   'removeImage',
   'info',
@@ -24,6 +34,16 @@ const methods: (keyof API)[] = [
   'stop',
 ]
 contextBridge.exposeInMainWorld('base', {
+  onBrowser(cb: Parameters<API['onBrowser']>[0]) {
+    const listener = (_: unknown, e: any) => cb(e)
+    ipcRenderer.on('browser', listener)
+    return () => ipcRenderer.off('browser', listener)
+  },
+  onTerminal(cb: Parameters<API['onTerminal']>[0]) {
+    const listener = (_: unknown, e: any) => cb(e)
+    ipcRenderer.on('terminal', listener)
+    return () => ipcRenderer.off('terminal', listener)
+  },
   ...Object.fromEntries(
     methods.map((key) => [key, (...args: unknown[]) => ipcRenderer.invoke(key, ...args)]),
   ),

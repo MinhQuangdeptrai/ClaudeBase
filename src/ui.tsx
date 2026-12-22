@@ -13,7 +13,6 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  GitCompare,
   Globe,
   History,
   Layers,
@@ -38,7 +37,8 @@ import {
   BookOpen,
   Map as MapIcon,
   ScanSearch,
-  CornerDownLeft,
+  Gauge,
+  Zap,
 } from 'lucide-react'
 import { chat, receive, active, age, basename, type Chat } from './state'
 import { Messages, Approve, CopyText } from './messages'
@@ -46,11 +46,22 @@ import type { Prefs, Theme } from './api'
 import type { Run, Session, Git } from './shared'
 import './style.css'
 import './photos.css'
+import './panels.css'
+import { Panel, PanelButtons, usePanels } from './Panel'
+import { Models, Efforts, CommandList } from './Controls'
+import type { Catalog } from './catalog'
 
 const api = window.base
+const emptyRoots: string[] = []
 const cache = new Map<string, Chat>()
 const open = new Map<string, Chat>()
-const modeNames = { manual: 'Ask before edits', plan: 'Plan mode', acceptEdits: 'Accept edits' }
+const modeNames = {
+  manual: 'Ask before edits',
+  plan: 'Plan mode',
+  acceptEdits: 'Accept edits',
+  dontAsk: 'Deny prompts',
+  bypassPermissions: 'Full access',
+}
 const suggestions = [
   [
     BookOpen,
@@ -92,22 +103,58 @@ function App() {
   const [patch, setPatch] = useState('')
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
-  const [changes, show] = useState(false)
+  const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
   const [git, setGit] = useState<Git>()
   const [mode, setMode] = useState<Run['mode']>('manual')
+  const [highlight, highlightRow] = useState(0)
+  const [dismissed, dismiss] = useState(false)
   const [rev, refresh] = useReducer((x) => x + 1, 0)
   const [, paint] = useReducer((x) => x + 1, 0)
-  const [filter, setFilter] = useState('')
+
   const area = useRef<HTMLTextAreaElement>(null),
     scroll = useRef<HTMLDivElement>(null),
     follow = useRef(true)
   const cwd = p?.cwd || ''
   const c = open.get(cwd)
+  const panels = usePanels(cwd, p?.roots || emptyRoots)
+  const availableModel = p?.model || data.model || c?.info?.model || 'CLI default'
+  const typed = c?.draft || ''
+  const suggestionsForSlash =
+    !view && !dismissed && /^\/[\w:-]*$/.test(typed)
+      ? data.commands.filter((s) => s.name.toLowerCase().startsWith(typed.slice(1).toLowerCase())).slice(0, 5)
+      : []
+  function insertCommand(name: string, isTerminal: boolean) {
+    setView('')
+    dismiss(true)
+    if (isTerminal) {
+      if (c && /^\/[\w:-]*$/.test(c.draft)) c.draft = ''
+      panels.open('Claude', name)
+    } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
+  }
+  useEffect(() => {
+    if (!p) return
+    let valid = true
+    api
+      .catalog(cwd)
+      .then((v) => {
+        if (valid) setData(v)
+      })
+      .catch((e) => {
+        if (valid) error(clean(e))
+      })
+    return () => {
+      valid = false
+    }
+  }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model'])
   const running = [...cache.values()].filter(active)
   const busy = running.find((x) => x.cwd === cwd)
   const current = useRef(cwd)
   current.current = cwd
   function select(x: Chat) {
+    setMode('manual')
+    dismiss(false)
+    highlightRow(0)
+    void api.fullAccess(x.cwd, x.id, false)
     cache.set(x.id, x)
     open.set(x.cwd, x)
     follow.current = true
@@ -278,6 +325,8 @@ function App() {
         prompt,
         imageIds: photos.map((f) => f.id),
         model: p!.model,
+        effort: x.effort,
+        ultracode: x.ultracode,
         mode,
       })
     } catch (e) {
@@ -403,13 +452,22 @@ function App() {
   }, [file, cwd, rev])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target as HTMLElement)?.closest?.('.toolbody')) return
+      if (e.key === 'Escape' && panels.menu) {
+        panels.setMenu(false)
+        return
+      }
       if (e.key === 'Escape') {
         if (view) setView('')
         else if (q) query('')
         else if (c && active(c)) stop()
-        else show(false)
+        else panels.choose('')
       }
       if (view) return
+      if (e.ctrlKey && e.code === 'Backquote' && cwd) {
+        e.preventDefault()
+        panels.active?.kind === 'Terminal' ? panels.choose('') : panels.open('Terminal')
+      }
       if (e.ctrlKey && e.key === 'n') start()
       if (e.ctrlKey && e.key === ',') setView('Settings')
       if (e.ctrlKey && e.key === 'k') {
@@ -442,7 +500,6 @@ function App() {
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
   const sessionName = c?.title || 'New session'
   const toggle = (v: string) => {
-    setFilter('')
     setView(view === v ? '' : v)
   }
   const terminal = async () => {
@@ -545,6 +602,21 @@ function App() {
           ))}
         </div>
       )}
+      {suggestionsForSlash.length > 0 && (
+        <div className="slashPopup">
+          {suggestionsForSlash.map((s, i) => (
+            <button
+              key={s.name}
+              className={'row ' + (i === highlight ? 'selected' : '')}
+              onClick={() => insertCommand(s.name, s.terminal)}
+            >
+              <b className="truncate">/{s.name}</b>
+              <small className="truncate">{s.description}</small>
+              {s.terminal && <Terminal />}
+            </button>
+          ))}
+        </div>
+      )}
       <textarea
         ref={area}
         autoFocus
@@ -554,9 +626,30 @@ function App() {
         placeholder={fresh ? 'Ask Claude to build, fix, or explore…' : 'Message Claude Code…'}
         onChange={(e) => {
           c.draft = e.target.value
+          dismiss(false)
+          highlightRow(0)
           paint()
         }}
         onKeyDown={(e) => {
+          if (suggestionsForSlash.length && !e.nativeEvent.isComposing && !e.shiftKey) {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              dismiss(true)
+              return
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              const n = suggestionsForSlash.length
+              highlightRow((highlight + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
+              return
+            }
+            const item = suggestionsForSlash[highlight] || suggestionsForSlash[0]
+            if (e.key === 'Tab' || (e.key === 'Enter' && (item.terminal || typed !== '/' + item.name))) {
+              e.preventDefault()
+              insertCommand(item.name, item.terminal)
+              return
+            }
+          }
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             void send()
@@ -586,12 +679,28 @@ function App() {
           <Slash />
         </button>
         <span className="divider" />
-        <button title="Model" onClick={() => toggle('Model')}>
+        <button title="Model" aria-label={'Model · ' + availableModel} onClick={() => toggle('Model')}>
           <Layers />
-          <span className="truncate">{p.model || 'CLI default'}</span>
+          <span className="truncate" title={availableModel}>
+            {availableModel}
+          </span>
           <ChevronDown />
         </button>
-        <button title="Permission mode" onClick={() => toggle('Permissions')}>
+        <button
+          title="Effort and Ultracode"
+          className={c.ultracode ? 'ultra' : ''}
+          onClick={() => toggle('Effort')}
+        >
+          {c.ultracode ? <Zap /> : <Gauge />}
+          {c.effort || 'Effort'}
+          {c.ultracode ? ' · Ultra' : ''}
+          <ChevronDown />
+        </button>
+        <button
+          className={mode === 'bypassPermissions' ? 'dangerMode' : ''}
+          title="Permission mode"
+          onClick={() => toggle('Permissions')}
+        >
           <ShieldCheck />
           {modeNames[mode]}
           <ChevronDown />
@@ -787,17 +896,7 @@ function App() {
               >
                 <SquareTerminal />
               </button>
-              <button
-                className={'changes ' + (changes ? 'selected' : '')}
-                title="View changes"
-                onClick={() => {
-                  show(!changes)
-                  refresh()
-                }}
-              >
-                <GitCompare />
-                Changes{git && git.changes.length > 0 && <em>{git.changes.length}</em>}
-              </button>
+              <PanelButtons panels={panels} count={git?.changes.length || 0} refresh={refresh} />
             </>
           )}
         </header>
@@ -904,68 +1003,95 @@ function App() {
               </button>
             )}
           </div>
-          {changes && cwd && (
-            <section className="review">
-              <header>
-                Changes
-                <button className="icon" onClick={refresh}>
-                  <RefreshCw />
-                </button>
-                <button className="icon" onClick={() => show(false)}>
-                  <X />
-                </button>
-              </header>
-              <div className="paths">
-                {!git?.changes.length && (
-                  <p>{git?.note || (git ? 'Working tree clean' : 'Reading changes…')}</p>
-                )}
-                {git?.changes.map((a) => (
-                  <button
-                    key={a.path}
-                    title={a.path}
-                    className={'row ' + (a.path === file ? 'selected' : '')}
-                    onClick={() => setFile(a.path)}
-                  >
-                    <FileCode2 />
-                    <span className="truncate">{a.path}</span>
-                    <b>{a.status}</b>
-                  </button>
-                ))}
-              </div>
-              {file && (
-                <>
+          {cwd && (
+            <Panel
+              panels={panels}
+              cwd={cwd}
+              blocked={!!view || !!err || drag || !!info?.error}
+              refresh={refresh}
+              attach={(name) => {
+                if (c) {
+                  c.files = [...new Set([...c.files, name])]
+                  update(c)
+                  if (panels.wide || window.innerWidth < 1100) panels.choose('')
+                }
+              }}
+              review={
+                <section className="review">
                   <header>
-                    <span className="truncate">{basename(file)}</span>
-                    <button className="icon" title="Open in editor" onClick={() => api.edit(cwd, file)}>
-                      <ArrowUpRight />
+                    Changes
+                    <button className="icon" onClick={refresh}>
+                      <RefreshCw />
+                    </button>
+                    <button
+                      title="Draft a review request"
+                      onClick={() => {
+                        draft('Review the current Git changes for bugs, regressions and missing tests.')
+                        if (panels.wide) panels.choose('')
+                      }}
+                    >
+                      <ScanSearch />
+                      Ask Claude
                     </button>
                   </header>
-                  <pre>
-                    {patch.split('\n').map((l, i) => (
-                      <div
-                        key={i}
-                        className={
-                          l.startsWith('+')
-                            ? 'add'
-                            : l.startsWith('-')
-                              ? 'del'
-                              : l.startsWith('@@')
-                                ? 'hunk'
-                                : ''
-                        }
+                  <div className="paths">
+                    {!git?.changes.length && (
+                      <p>{git?.note || (git ? 'Working tree clean' : 'Reading changes…')}</p>
+                    )}
+                    {git?.changes.map((a) => (
+                      <button
+                        key={a.path}
+                        title={a.path}
+                        className={'row ' + (a.path === file ? 'selected' : '')}
+                        onClick={() => setFile(a.path)}
                       >
-                        {l || ' '}
-                      </div>
+                        <FileCode2 />
+                        <span className="truncate">{a.path}</span>
+                        <b>{a.status}</b>
+                      </button>
                     ))}
-                  </pre>
-                </>
-              )}
-            </section>
+                  </div>
+                  {file && (
+                    <>
+                      <header>
+                        <span className="truncate">{basename(file)}</span>
+                        <button className="icon" title="Open in editor" onClick={() => api.edit(cwd, file)}>
+                          <ArrowUpRight />
+                        </button>
+                      </header>
+                      <pre>
+                        {patch.split('\n').map((l, i) => (
+                          <div
+                            key={i}
+                            className={
+                              l.startsWith('+')
+                                ? 'add'
+                                : l.startsWith('-')
+                                  ? 'del'
+                                  : l.startsWith('@@')
+                                    ? 'hunk'
+                                    : ''
+                            }
+                          >
+                            {l || ' '}
+                          </div>
+                        ))}
+                      </pre>
+                    </>
+                  )}
+                </section>
+              }
+            />
           )}
         </div>
         <footer className="status">
           {git?.branch && (
-            <button onClick={() => show(!changes)}>
+            <button
+              onClick={() => {
+                panels.open('Review')
+                refresh()
+              }}
+            >
               <GitBranch />
               {git.branch}
             </button>
@@ -1035,8 +1161,9 @@ function App() {
                   <button
                     key={k}
                     className="option"
-                    onClick={() => {
-                      setMode(k as Run['mode'])
+                    onClick={async () => {
+                      const enabled = c && (await api.fullAccess(cwd, c.id, k === 'bypassPermissions'))
+                      setMode(k === 'bypassPermissions' && !enabled ? 'manual' : (k as Run['mode']))
                       setView('')
                     }}
                   >
@@ -1050,6 +1177,8 @@ function App() {
                           'Use Claude Code’s standard permission prompts.',
                           'Explore and plan before making changes.',
                           'Let Claude Code approve supported file edits automatically.',
+                          'Automatically decline operations that would require approval.',
+                          'Skip normal permission prompts. Commands and file changes can run outside the project. Confirmation required.',
                         ][i]
                       }
                     </small>
@@ -1057,59 +1186,21 @@ function App() {
                 ))}
               </>
             )}
-            {view === 'Model' && (
-              <>
-                <p>
-                  Choose a Claude Code alias or enter a gateway model ID. Availability depends on your
-                  provider.
-                </p>
-                {['', 'sonnet', 'opus', 'haiku'].map((m) => (
-                  <button key={m} className="row" onClick={() => settings(p.theme, m)}>
-                    {m || 'CLI default'}
-                    {p.model === m && <Check />}
-                  </button>
-                ))}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    void settings(p.theme, String(new FormData(e.currentTarget).get('model')).trim())
-                  }}
-                >
-                  <input name="model" placeholder="Custom model ID" defaultValue={p.model} />
-                  <button className="primary">Use</button>
-                </form>
-              </>
+            {view === 'Model' && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
+            {view === 'Effort' && c && (
+              <Efforts
+                levels={data.models.find((m) => m.id === availableModel)?.effort}
+                effort={c.effort}
+                ultra={c.ultracode}
+                apply={(effort, ultra) => {
+                  c.effort = effort
+                  c.ultracode = ultra
+                  setView('')
+                }}
+              />
             )}
             {view === 'Commands' && (
-              <>
-                <p>Insert a command, then press Enter to send. Other skills appear after the first turn.</p>
-                <input
-                  autoFocus
-                  placeholder="Filter commands"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
-                {[
-                  ...new Set([
-                    'context',
-                    'compact',
-                    ...(c?.info?.commands || []),
-                    ...(c?.info?.skills || []),
-                  ]),
-                ]
-                  .filter((s) => s.toLowerCase().includes(filter.toLowerCase()))
-                  .map((s) => (
-                    <button key={s} className="row" onClick={() => draft('/' + s + ' ')}>
-                      {'/' + s}
-                      {s === 'context'
-                        ? ' · Inspect context'
-                        : s === 'compact'
-                          ? ' · Compact conversation'
-                          : ''}
-                      <CornerDownLeft />
-                    </button>
-                  ))}
-              </>
+              <CommandList data={data} skills={c?.info?.skills || []} pick={insertCommand} />
             )}
             {(view === 'Settings' || view === 'Claude Code') && (
               <>
@@ -1128,7 +1219,7 @@ function App() {
                       ))}
                     </div>
                     <button className="row" onClick={() => toggle('Model')}>
-                      Model · {p.model || 'CLI default'}
+                      <span className="truncate">Model · {availableModel}</span>
                       <ChevronRight />
                     </button>
                   </>
@@ -1174,7 +1265,7 @@ function App() {
                 )}
               </>
             )}
-            {cwd && ['Settings', 'Claude Code', 'Commands'].includes(view) && (
+            {cwd && ['Settings', 'Claude Code'].includes(view) && (
               <>
                 <p>
                   Use the native console for interactive commands, sign-in, MCP setup, hooks and skills. Close

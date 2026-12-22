@@ -7,6 +7,8 @@
 5. [x] Delivery. Build a self-contained Windows x64 application directory and ZIP, test the packaged executable, measure load and restart, record results and remaining gaps.
 6. [x] Image support. Verify Claude receives real pixels on Vilao. Stage encrypted clipboard and file images, show previews, test multiple attachments and cleanup. See [verification](VERIFICATION.md) for exact coverage.
 
+7. [x] Version 1.1. Deliver the right panel, native process terminals, sandboxed browser, model discovery, command picker, effort, Ultracode and session-specific Full access. Verify the new packaged desktop independently of the existing installation.
+
 ## Implementation map
 
 The desktop is a thin CLI host. The only operations against Git are local read-only project inspection. There is no custom planner, agent runtime, model API, memory store or prompt for UI labels. The optional image path uses [native message blocks](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
@@ -18,6 +20,8 @@ The desktop is a thin CLI host. The only operations against Git are local read-o
 | Native history | src/history-worker.ts, workspace.ts, entries.ts | Read transcripts through the SDK outside the UI thread. Git and file actions are scoped to the chosen root. See [workspaces](workspace.md). |
 | Images | src/attachments.ts, images.ts | Decode for preview in the sandbox. Validate size and image signatures. Hold encrypted files under Electron's per-user profile with random identifiers tied to the session. |
 | Renderer | src/ui.tsx, messages.tsx, state.ts | Show only received events and local UI state. Render Markdown with raw HTML disabled. Block remote resources and navigation. No Node access. |
+| Panel | src/Panel.tsx, FileView.tsx, browser.ts, terminal.ts, TerminalView.tsx | Keep project tabs, run a user-operated ConPTY per terminal and display websites in a separate sandboxed WebContentsView. No preload is installed on web pages. |
+| Native controls | src/Controls.tsx, catalog.ts | Read local configuration and CLI metadata. Show capabilities and commands. Only the trusted app frame can request native controls. |
 | Distribution | scripts/build.mjs, package.mjs | Compile the desktop, preload and worker. Package the SDK separately from the installed CLI. Preserve runtime notices and build a portable ZIP. |
 
 ## Maintenance

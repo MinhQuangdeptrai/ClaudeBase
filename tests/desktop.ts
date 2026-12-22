@@ -27,6 +27,11 @@ let write: string | undefined = join(cwd, 'hello.txt'),
 const image = await sharp('src/mark.svg').png().toBuffer()
 let received = 0
 const server = createServer(async (req, res) => {
+  if (req.url === '/preview') {
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end('<title>Isolated preview</title><h1>Local preview</h1>')
+    return
+  }
   if (!req.url?.startsWith('/v1/messages')) {
     res.writeHead(404).end()
     return
@@ -109,6 +114,45 @@ try {
   )
   await w.getByText('Open folder', { exact: true }).first().click()
   await w.locator('textarea').waitFor()
+  await w.getByTitle('Permission mode').click()
+  await w.getByText('Full access', { exact: true }).click()
+  await w.locator('.dangerMode').waitFor()
+  await w.locator('aside .new').click()
+  assert.equal(await w.locator('.dangerMode').count(), 0)
+  const guard = await w.evaluate(async (cwd) => {
+    try {
+      await window.base.run({
+        cwd,
+        id: crypto.randomUUID(),
+        resume: false,
+        mode: 'bypassPermissions',
+        prompt: 'unauthorized',
+        model: '',
+      })
+      return false
+    } catch (e) {
+      return String(e).includes('Confirm full access')
+    }
+  }, cwd)
+  assert(guard, 'Full access requires an explicit per-session grant')
+  await w.locator('textarea').fill('/comp')
+  await w.locator('.slashPopup').waitFor()
+  await w.locator('textarea').press('Tab')
+  assert.equal((await w.locator('textarea').inputValue()).trim(), '/compact')
+  await w.locator('textarea').fill('')
+  await w.getByTitle('Model', { exact: true }).click()
+  await w.getByPlaceholder('Filter or enter an exact model ID').fill('claude-sonnet-4-6')
+  await w.getByText('Use ID').click()
+  await w.getByTitle('Effort and Ultracode').click()
+  await w.getByText('high', { exact: true }).click()
+  await w.getByText('On', { exact: true }).click()
+  await w.getByText('Apply to session').click()
+  await w.locator('.ultra').waitFor()
+  await w.getByTitle('Commands and skills').click()
+  await w.getByPlaceholder('Filter commands and skills').fill('context')
+  await w.locator('.commandList button').first().click()
+  assert.equal((await w.locator('textarea').inputValue()).trim(), '/context')
+  await w.locator('textarea').fill('')
   await w.screenshot({ path: '.test/home.png' })
   await w.locator('input[type=file]').setInputFiles([
     { name: 'one.png', mimeType: 'image/png', buffer: image },
@@ -146,6 +190,67 @@ try {
   await w.locator('.review .paths').getByText('hello.txt', { exact: true }).click()
   await w.locator('.review .add').filter({ hasText: 'Hello 東京' }).waitFor()
   await w.screenshot({ path: '.test/chat.png' })
+  const openTab = async (name: string) => {
+    await w.getByTitle('Open in panel').click()
+    await w.locator('.panelmenu button').filter({ hasText: name }).first().click()
+  }
+  await openTab('Files')
+  await w.locator('.file-entry[title="hello.txt"]').click()
+  await w.locator('.file-preview pre').filter({ hasText: 'Hello 東京' }).waitFor()
+  await w.getByTitle('Reference in prompt').click()
+  await w.locator('.compose .files').getByText('hello.txt').click()
+  await w.screenshot({ path: '.test/files.png' })
+  await openTab('Browser')
+  const address = w.getByLabel('Website address')
+  await address.fill('http://127.0.0.1:' + addr.port + '/preview')
+  await address.press('Enter')
+  let verified = false
+  for (let i = 0; i < 60 && !verified; i++) {
+    verified = await app!.evaluate(async ({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getTitle() === 'Isolated preview')
+      if (!wc) return false
+      return wc.executeJavaScript(
+        "typeof window.base==='undefined'&&typeof require==='undefined'&&document.body.innerText.includes('Local preview')",
+      )
+    })
+    if (!verified) await w.waitForTimeout(100)
+  }
+  assert(verified, 'isolated local browser')
+  assert(
+    await w.evaluate(() =>
+      window.base.browser('go', 'file:///C:/Windows/win.ini').then(
+        () => false,
+        () => true,
+      ),
+    ),
+  )
+  await openTab('Terminal')
+  await w.locator('.xterm-rows').filter({ hasText: 'PS ' }).waitFor({ timeout: 12000 })
+  await w.locator('.xterm-screen').click()
+  await w.keyboard.type('Write-Output (100 + 23)')
+  await w.keyboard.press('Enter')
+  await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor({ timeout: 6000 })
+  await w.screenshot({ path: '.test/terminal.png' })
+  await w.getByTitle('Commands and skills').click()
+  await w.getByPlaceholder('Filter commands and skills').fill('/doctor')
+  await w.locator('.commandList button').filter({ hasText: '/doctor' }).first().click()
+  await w.getByText('Insert /doctor').waitFor()
+  await w
+    .locator('.cb-terminal:visible .xterm-rows')
+    .filter({ hasText: /Claude|trust|theme|welcome/i })
+    .waitFor({ timeout: 15000 })
+  await w.screenshot({ path: '.test/claude-terminal.png' })
+  await w.getByTitle('Close tab').click()
+  await w.getByText('Stop terminal', { exact: true }).click()
+  await w.getByTitle('Add panel tab').click()
+  await w.screenshot({ path: '.test/menu.png' })
+  await w.locator('.panelmenu').getByText('Review').click()
+  await w.locator('.panelbar button[title=Terminal]').click()
+  await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor()
+  await w.getByTitle('Close tab').click()
+  await w.getByText('Stop terminal', { exact: true }).click()
+  await w.getByTitle('Toggle side panel').click()
+  console.log('PASS preview, file references, session controls, integrated terminal and tab retention')
   await w.getByTitle('Rename session').click()
   await w.locator('[name=title]').fill('First conversation')
   await w.getByText('Save', { exact: true }).click()

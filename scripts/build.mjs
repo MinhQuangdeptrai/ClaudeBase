@@ -18,7 +18,7 @@ const node = { ...shared, platform: 'node', external: ['electron', '@anthropic-a
 await Promise.all([
   build({
     ...node,
-    entryPoints: ['src/main.ts', 'src/history-worker.ts'],
+    entryPoints: ['src/main.ts', 'src/history-worker.ts', 'src/terminal.ts'],
     format: 'esm',
     outExtension: { '.js': '.mjs' },
   }),

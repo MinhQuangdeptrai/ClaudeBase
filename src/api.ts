@@ -1,4 +1,21 @@
 import type { Run, RunEvent, History, Session, Git, Detection } from './shared'
+import type { FilePage, FilePreview } from './files'
+import type { Catalog } from './catalog'
+import type { TerminalEvent } from './terminal'
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'close'
+export interface BrowserState {
+  url: string
+  loading: boolean
+  back: boolean
+  forward: boolean
+  error?: string
+}
+export interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 export type Theme = 'dark' | 'light' | 'system'
 export interface Prefs {
   roots: string[]
@@ -9,6 +26,18 @@ export interface Prefs {
   interrupted: Record<string, string>
 }
 export interface API {
+  fullAccess(cwd: string, id: string, enable: boolean): Promise<boolean>
+  catalog(cwd: string): Promise<Catalog>
+  listFiles(cwd: string, path: string): Promise<FilePage>
+  previewFile(cwd: string, path: string): Promise<FilePreview>
+  browserBounds(bounds: Bounds | null): Promise<void>
+  browser(action: BrowserAction, url?: string): Promise<void>
+  onBrowser(cb: (state: BrowserState) => void): () => void
+  terminalStart(cwd: string, cols: number, rows: number, claude?: boolean): Promise<string>
+  terminalInput(id: string, data: string): Promise<void>
+  terminalResize(id: string, cols: number, rows: number): Promise<void>
+  terminalClose(id: string): Promise<void>
+  onTerminal(cb: (e: TerminalEvent) => void): () => void
   prefs(): Promise<Prefs>
   info(): Promise<Detection & { gateway: string }>
   discover(): Promise<string[]>

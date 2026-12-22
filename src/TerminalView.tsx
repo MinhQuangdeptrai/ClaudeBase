@@ -1,0 +1,271 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { Copy, Eraser, RotateCcw, SquareTerminal, Trash2 } from 'lucide-react'
+import type { TerminalEvent } from './terminal'
+import '@xterm/xterm/css/xterm.css'
+import './terminal.css'
+
+interface Props {
+  cwd: string
+  visible: boolean
+  onClose: () => void
+  claude?: boolean
+  command?: string
+}
+
+export function TerminalView(props: Props) {
+  return <Session key={props.cwd + ':' + !!props.claude} {...props} />
+}
+
+function Session({ cwd, visible, onClose, claude = false, command }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const term = useRef<Terminal | null>(null)
+  const id = useRef('')
+  const [mounted, mount] = useState(visible)
+  const [restart, reload] = useState(0)
+  const [status, setStatus] = useState('Starting…')
+  const [ended, end] = useState(false)
+  const [selection, selected] = useState(false)
+  const [pending, confirm] = useState('')
+  const [warning, warn] = useState('')
+  const api = window.base
+  function copy() {
+    const data = term.current?.getSelection()
+    if (data) void navigator.clipboard.writeText(data).catch(() => warn('Unable to copy the selection.'))
+  }
+  useEffect(() => {
+    if (visible) mount(true)
+  }, [visible])
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!el || !mounted || !cwd) return
+    let closed = false
+    setStatus('Starting…')
+    end(false)
+    selected(false)
+    confirm('')
+    warn('')
+    const palette = () => {
+      const style = getComputedStyle(el)
+      const color = (name: string) => style.getPropertyValue('--' + name).trim()
+      return {
+        background: color('bg'),
+        foreground: color('text'),
+        cursor: color('brand'),
+        cursorAccent: color('bg'),
+        selectionBackground: color('brand') + '55',
+      }
+    }
+    const terminal = (term.current = new Terminal({
+      theme: palette(),
+      fontFamily: '"Cascadia Mono", Consolas, monospace',
+      fontSize: 13,
+      lineHeight: 1.15,
+      cursorBlink: true,
+      minimumContrastRatio: 4.5,
+      scrollback: 4000,
+      logLevel: 'off',
+      windowsPty: { backend: 'conpty' },
+      linkHandler: { activate: () => {} },
+      disableStdin: true,
+    }))
+    const fit = new FitAddon()
+    terminal.loadAddon(fit)
+    terminal.open(el)
+    const updatePalette = () => {
+      terminal.options.theme = palette()
+    }
+    const app = el.closest('.app')
+    const observer = new MutationObserver(updatePalette)
+    if (app) observer.observe(app, { attributes: true, attributeFilter: ['class'] })
+    const theme = window.matchMedia('(prefers-color-scheme: dark)')
+    theme.addEventListener('change', updatePalette)
+    const size = () => {
+      if (closed || !el.clientWidth || !el.clientHeight) return
+      const proposed = fit.proposeDimensions()
+      if (proposed)
+        terminal.resize(Math.min(500, Math.max(2, proposed.cols)), Math.min(300, Math.max(1, proposed.rows)))
+    }
+    size()
+    const resize = new ResizeObserver(size)
+    resize.observe(el)
+    window.addEventListener('resize', size)
+    terminal.onResize(({ cols, rows }) => {
+      if (id.current)
+        void api.terminalResize(id.current, cols, rows).catch(() => warn('Terminal resize failed.'))
+    })
+    terminal.onSelectionChange(() => selected(terminal.hasSelection()))
+    terminal.attachCustomKeyEventHandler((e) => {
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'c' && terminal.hasSelection()) {
+        if (e.type === 'keydown') {
+          e.preventDefault()
+          copy()
+        }
+        return false
+      }
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') return false
+      return true
+    })
+    const paste = (event: ClipboardEvent) => {
+      event.stopPropagation()
+      event.preventDefault()
+      if (!id.current) return
+      const text = event.clipboardData?.getData('text/plain') || ''
+      if (!text) return
+      if (text.length > 120000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) {
+        warn('Paste plain text under 120,000 characters without control codes.')
+        return
+      }
+      const clean = text.replace(/\t/g, ' ').replace(/[\r\n]+$/, '')
+      if (/[\r\n]/.test(clean)) confirm(clean.replace(/\r\n?|\n/g, ' '))
+      else if (clean) terminal.paste(clean)
+    }
+    el.addEventListener('paste', paste, true)
+    terminal.onData((data) => {
+      if (id.current)
+        void api.terminalInput(id.current, data).catch(() => warn('Unable to send input to this terminal.'))
+    })
+    const waiting: TerminalEvent[] = []
+    let starting = true
+    const receive = (event: TerminalEvent) => {
+      if (closed) return
+      if (starting) {
+        waiting.push(event)
+        return
+      }
+      if (event.id !== id.current) return
+      if (event.data) {
+        terminal.write(event.data)
+        setStatus('')
+      }
+      if (event.exit !== undefined) {
+        id.current = ''
+        terminal.options.disableStdin = true
+        setStatus('Exited · ' + event.exit)
+        confirm('')
+        end(true)
+      }
+    }
+    const off = api.onTerminal(receive)
+    void api
+      .terminalStart(cwd, terminal.cols, terminal.rows, claude)
+      .then((key) => {
+        if (closed) return api.terminalClose(key)
+        id.current = key
+        starting = false
+        terminal.options.disableStdin = false
+        for (const event of waiting) receive(event)
+        waiting.length = 0
+        if (id.current) {
+          if (el.clientWidth) terminal.focus()
+          return api.terminalResize(key, terminal.cols, terminal.rows)
+        }
+      })
+      .catch((e) => {
+        if (closed) return
+        starting = false
+        waiting.length = 0
+        setStatus('Unavailable')
+        warn(String(e).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, ''))
+        end(true)
+      })
+    return () => {
+      closed = true
+      off()
+      resize.disconnect()
+      observer.disconnect()
+      window.removeEventListener('resize', size)
+      theme.removeEventListener('change', updatePalette)
+      el.removeEventListener('paste', paste, true)
+      terminal.dispose()
+      term.current = null
+      if (id.current) void api.terminalClose(id.current)
+      id.current = ''
+    }
+  }, [cwd, claude, restart, mounted, api])
+  useEffect(() => {
+    if (visible) term.current?.focus()
+    else term.current?.blur()
+  }, [visible])
+  const insert = claude && command && /^[a-zA-Z][a-zA-Z0-9_:-]{0,79}$/.test(command) ? command : ''
+  return (
+    <section
+      className="cb-terminal"
+      hidden={!visible}
+      onKeyDown={(e) => e.stopPropagation()}
+      onPaste={(e) => e.stopPropagation()}
+    >
+      <div className="term-actions">
+        <SquareTerminal />
+        <strong>{claude ? 'Claude Code' : 'PowerShell'}</strong>
+        {status && <span role="status">{status}</span>}
+        <div />
+        {ended && (
+          <button className="icon" title="Restart terminal" onClick={() => reload((n) => n + 1)}>
+            <RotateCcw />
+          </button>
+        )}
+        <button className="icon" title="Copy selection" disabled={!selection} onClick={copy}>
+          <Copy />
+        </button>
+        <button
+          className="icon"
+          title="Clear scrollback"
+          onClick={() => {
+            term.current?.clear()
+            term.current?.focus()
+          }}
+        >
+          <Eraser />
+        </button>
+        <button className="icon" title="Close terminal and stop its processes" onClick={onClose}>
+          <Trash2 />
+        </button>
+      </div>
+      {insert && !ended && (
+        <button
+          className="term-insert"
+          disabled={!!status}
+          title="Insert without pressing Enter"
+          onClick={() => {
+            if (id.current) {
+              term.current?.paste('/' + insert)
+              term.current?.focus()
+            }
+          }}
+        >
+          Insert /{insert}
+        </button>
+      )}
+      {warning && (
+        <button className="term-warning" title="Dismiss" onClick={() => warn('')}>
+          {warning}
+        </button>
+      )}
+      {pending && (
+        <div className="term-confirm">
+          <span>Multiline paste</span>
+          <pre>
+            {pending.slice(0, 500)}
+            {pending.length > 500 ? '…' : ''}
+          </pre>
+          <div>
+            <button onClick={() => confirm('')}>Cancel</button>
+            <button
+              className="primary"
+              onClick={() => {
+                term.current?.paste(pending)
+                confirm('')
+                term.current?.focus()
+              }}
+            >
+              Paste as one line
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="term-screen" ref={host} />
+    </section>
+  )
+}

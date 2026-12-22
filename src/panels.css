@@ -1,0 +1,328 @@
+.panelButtons,
+.panelbar > div,
+.webbar,
+.choices,
+.webhost > div > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.panelButtons {
+  -webkit-app-region: no-drag;
+  flex: none;
+}
+.panelButtons .icon {
+  color: var(--sub);
+}
+.openpanel {
+  padding: 7px;
+  gap: 4px;
+}
+.compose {
+  position: relative;
+}
+.slashPopup {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 12px;
+  box-shadow: 0 8px 20px #0003;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  max-height: 34vh;
+  overflow: auto;
+}
+.slashPopup b {
+  max-width: 52%;
+  font-weight: 550;
+  flex: none;
+}
+.slashPopup small {
+  margin-left: 0;
+  text-align: left;
+}
+.welcome .slashPopup {
+  position: static;
+  box-shadow: none;
+  margin-bottom: 10px;
+}
+.toolpanel,
+.toolbody,
+.toolpanel .review {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.toolpanel {
+  position: relative;
+  flex: none;
+  max-width: calc(100% - 370px);
+  min-width: 320px;
+  border-left: 1px solid var(--line);
+  background: var(--rail);
+}
+.toolbody {
+  flex: 1;
+  overflow: hidden;
+}
+.toolpanel .review {
+  position: static;
+  box-shadow: none;
+  width: 100%;
+  flex: 1;
+  border: none;
+}
+.toolpanel .review header {
+  font-size: 12px;
+  gap: 6px;
+}
+.toolpanel.maximized {
+  position: absolute;
+  inset: 0;
+  max-width: 100%;
+  z-index: 2;
+}
+.panelbar {
+  height: 45px;
+  padding: 6px 9px;
+  gap: 3px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.panelbar > div {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.panelbar > div button {
+  flex: none;
+  padding: 7px 8px;
+  font-size: 12px;
+  font-weight: 540;
+}
+.panelbar .selected svg {
+  color: var(--brand);
+}
+.panelbar .icon svg {
+  width: 15px;
+}
+.split {
+  position: absolute;
+  left: -4px;
+  width: 8px;
+  top: 0;
+  bottom: 0;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+}
+.split:hover {
+  background: color-mix(in srgb, var(--brand), transparent 65%);
+}
+.closePrompt {
+  position: absolute;
+  inset: auto 12px 12px;
+  padding: 17px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 8px 26px #0003;
+  z-index: 2;
+}
+.closePrompt footer {
+  justify-content: flex-end;
+}
+.menuCover {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+}
+.panelmenu {
+  position: absolute;
+  right: 150px;
+  top: 46px;
+  background: var(--panel);
+  border-radius: 12px;
+  width: 238px;
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 40px #0003;
+  padding: 8px;
+}
+.panelmenu small {
+  letter-spacing: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  display: block;
+  padding: 10px 12px;
+}
+.panelmenu .row {
+  padding: 10px 12px;
+  color: var(--text);
+  gap: 13px;
+}
+.panelmenu .row svg {
+  color: var(--sub);
+}
+.panelmenu .dot {
+  margin-left: auto;
+  background: var(--brand);
+}
+.webbar {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.webbar input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+}
+.webbar input:focus {
+  border-color: var(--brand);
+}
+.webhost {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  min-height: 0;
+}
+.webhost > div {
+  text-align: center;
+  padding: 18px;
+  color: var(--dim);
+}
+.webhost > div > svg {
+  width: 32px;
+  height: 32px;
+  color: var(--brand);
+}
+.webhost h3 {
+  font-weight: 540;
+  color: var(--text);
+  margin-bottom: 0;
+}
+.webhost p {
+  line-height: 1.65;
+  margin: 8px auto 18px;
+  max-width: 264px;
+}
+.webhost > div > div {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.webhost button {
+  font:
+    12px Consolas,
+    monospace;
+  border: 1px solid var(--line);
+}
+.choices {
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px;
+}
+.choices button {
+  font-size: 12px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.choices .selected {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.commandList {
+  max-height: 41vh;
+  overflow: auto;
+}
+.commandList .option,
+.modelitem {
+  gap: 3px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.commandList b {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+}
+.commandList small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dangerMode {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad), transparent 88%);
+}
+.ultra {
+  color: var(--brand);
+}
+.compose button[title='Model'] {
+  max-width: min(250px, 29cqw);
+}
+.compose footer .send {
+  flex: none;
+}
+.compose footer button[title='Effort and Ultracode'] {
+  text-transform: capitalize;
+}
+@media (max-width: 1050px) {
+  .toolpanel {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    max-width: 100%;
+    z-index: 2;
+    box-shadow: -10px 0 30px #0003;
+  }
+  .bar button:first-child {
+    max-width: 120px;
+  }
+}
+@container (max-width:670px) {
+  .compose footer button:not(.icon):not(.send) {
+    font-size: 11px;
+    padding: 6px;
+    gap: 3px;
+  }
+  .compose footer button:not(.icon):not(.send) svg:first-child {
+    display: none;
+  }
+  .compose button[title='Model'] {
+    max-width: 25cqw;
+  }
+}
+@container (max-width:535px) {
+  .compose footer .divider {
+    display: none;
+  }
+  .compose footer button[title='Model'] {
+    max-width: calc(100% - 115px);
+    margin-right: 25%;
+  }
+  .compose footer {
+    row-gap: 5px;
+  }
+  .compose footer .send {
+    margin-left: auto;
+  }
+  .welcome .hero {
+    height: 82px;
+  }
+  .welcome h1 {
+    margin: 10px 0 22px;
+  }
+}
