@@ -323,3 +323,19 @@ select {
   background: var(--rail);
   border: 0;
 }
+.fileMenu{position:fixed;z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:5px;width:215px;box-shadow:0 8px 28px #0003;max-height:95vh;overflow:auto}
+.fileMenu button{width:100%;font-size:12px;justify-content:flex-start;padding:7px}
+.reference{color:var(--brand);font:inherit;vertical-align:baseline;max-width:100%;padding:0 3px;display:inline;line-height:inherit}
+.reference svg{display:inline;width:13px;height:13px;margin-right:4px;vertical-align:-2px}
+.reference img{max-width:260px;max-height:175px;object-fit:contain}
+.tool.timeline{position:relative;border:none;margin:0;overflow:visible;background:none}
+.timeline summary{padding:6px 0;display:flex;align-items:center;gap:8px}
+.timeline summary>svg:nth-child(2){background:var(--bg);position:relative}
+.timeline:has(+.timeline)::before{content:"";position:absolute;top:24px;bottom:-6px;left:29px;width:1px;background:var(--line)}
+.timeline .details{margin:0 0 5px 43px;border-radius:8px;overflow:hidden;background:var(--rail)}
+.timeline .details header{overflow-wrap:anywhere}
+.timeline .dot.active{background:var(--brand)}
+.timeline .dot.ultra{background:#a879ef}
+.raw{white-space:pre-wrap;overflow-wrap:anywhere}
+.switchRaw{font-size:11px;color:var(--dim);margin-left:auto;padding:3px 6px}
+article .switchRaw+.icon{margin-left:0}

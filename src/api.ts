@@ -32,6 +32,9 @@ export interface API {
   fullAccess(cwd: string, id: string, enable: boolean): Promise<boolean>
   catalog(cwd: string, effort?: boolean): Promise<Catalog>
   listFiles(cwd: string, path: string): Promise<FilePage>
+  describe(cwd:string,path:string):Promise<import('./files').FileInfo>
+  fileAction(cwd:string,path:string,action:'default'|'with'|'save'|'reveal'):Promise<void>
+  external(url:string):Promise<void>
   previewFile(cwd: string, path: string): Promise<FilePreview>
   browserBounds(bounds: Bounds | null): Promise<void>
   browser(action: BrowserAction, url?: string): Promise<void>

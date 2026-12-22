@@ -19,6 +19,7 @@ import { basename } from './state'
 import './files.css'
 
 interface Props {
+ command?:string;request?:number
   cwd: string
   attach: (file: string) => void
 }
@@ -78,7 +79,7 @@ const Tree = memo(function Tree({ cwd, dir, selected, select, filter, revision }
           <Fragment key={item.path}>
             <button
               className={'file-entry ' + (selected === item.path ? 'selected' : '')}
-              title={item.path}
+              data-file={item.path} title={item.path}
               aria-expanded={item.directory ? open : undefined}
               onClick={() => (item.directory ? toggle(item.path) : select(item.path))}
             >
@@ -129,14 +130,21 @@ export function FileView(props: Props) {
   return <ProjectFiles key={props.cwd} {...props} />
 }
 
-function ProjectFiles({ cwd, attach }: Props) {
+function ProjectFiles({ cwd, attach,command,request }: Props) {
   const [revision, refresh] = useState(0)
   const [filter, setFilter] = useState('')
   const [selected, choose] = useState('')
   const [preview, show] = useState<FilePreview>()
   const [large, maximize] = useState(false)
+  const [line,setLine]=useState<number>()
+  useEffect(()=>{if(command){
+    const target=JSON.parse(command)
+    show(undefined);choose(target.path);setLine(target.line);refresh(i=>i+1)
+  }},[request])
+  useEffect(()=>{if(preview&&line)document.querySelector('.file-preview mark')?.scrollIntoView({block:'center'})},[preview,line])
   const select = useCallback(
     (file: string) => {
+      setLine(undefined)
       if (file !== selected) show(undefined)
       choose(file)
       if (!file) maximize(false)
@@ -186,7 +194,7 @@ function ProjectFiles({ cwd, attach }: Props) {
         />
       </div>
       {selected && (
-        <section className={'file-preview ' + (large ? 'maximized' : '')}>
+        <section data-file={selected} className={'file-preview ' + (large ? 'maximized' : '')}>
           <header>
             <span className="truncate" title={selected}>
               {selected}
@@ -212,10 +220,10 @@ function ProjectFiles({ cwd, attach }: Props) {
           </header>
           {!preview ? (
             <p>Loading…</p>
-          ) : preview.note ? (
+          ) : preview.image?<img alt={selected} src={preview.image} style={{maxHeight:'100%',minHeight:0,objectFit:'contain'}}/>: preview.note ? (
             <p>{preview.note}</p>
           ) : (
-            <Preview key={selected} file={selected} text={preview.text} />
+            line?<pre>{preview.text.split('\n').map((s,i)=><div key={i}>{i+1===line?<mark>{s||' '}</mark>:s||' '}</div>)}</pre>:<Preview key={selected} file={selected} text={preview.text} />
           )}
         </section>
       )}

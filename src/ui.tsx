@@ -41,6 +41,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { chat, receive, active, age, basename, type Chat } from './state'
+import { FileMenu } from './Links'
 import { Review, Stats } from './Review'
 import { Messages, Approve, CopyText } from './messages'
 import type { Prefs, Theme } from './api'
@@ -149,6 +150,14 @@ function App() {
   const cwd = p?.cwd || ''
   const c = open.get(cwd)
   const panels = usePanels(cwd, p?.roots || emptyRoots)
+  const [external,setExternal]=useState(()=>localStorage.getItem('links.external')==='true')
+  const web=(url:string)=>external?void api.external(url):panels.open('Browser',url)
+  const [visited,visit]=useState<{url:string;name:string}>()
+  useEffect(()=>{visit(undefined);return api.onBrowser(s=>{
+    if(!s.url||s.loading||s.error||!s.status||s.status>=400)return
+    const u=new URL(s.url)
+    if(!u.search&&!u.hash&&c?.entries.some(e=>e.text.includes(u.href)||e.text.includes(u.origin)&&u.pathname==='/'))visit({url:u.href,name:s.title||u.host})
+  })},[c])
   const availableModel = p?.model || data.model || c?.info?.model || 'CLI default'
   const capabilities = data.models.find((m) => m.id === availableModel)
   const selectedEffort =
@@ -908,6 +917,7 @@ function App() {
         else error('Open an idle conversation to add images.')
       }}
     >
+      {cwd&&<FileMenu key={cwd} cwd={cwd} report={error} web={web} open={command=>panels.open('Files',command)} zoom={zoom}/>}
       {drag && <div className="drop">Drop images to attach</div>}
       {sidebar && (
         <aside>
@@ -1117,6 +1127,7 @@ function App() {
                       {c.loading && <small>Loading history…</small>}
                       <Messages
                         rows={c.entries}
+                        turn={c.review} running={active(c)&&!c.approvals.length&&!c.waiting&&c.status!=='stopping'} superMode={c.confirmedUltra}
                         count={c.entries.length}
                         cwd={cwd}
                         session={c.id}
@@ -1124,6 +1135,7 @@ function App() {
                       />
                       {active(c) && <Stream chat={c} follow={follow} />}
                       {active(c) && <Progress chat={c} />}
+                      {visited&&<div className="resultCard"><Globe/><span className="truncate">{visited.name} · {visited.url}</span><button onClick={()=>web(visited.url)}>Open</button></div>}
                       {!!c.review?.changes.length && (
                         <div className="resultCard">
                           <FileCode2 />

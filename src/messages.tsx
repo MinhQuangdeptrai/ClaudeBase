@@ -1,4 +1,8 @@
 import { memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
+import {Children} from 'react'
+import {linked, FileLink,LocalImage,localUrl} from './Links'
+import {Stats} from './Review'
+import type {Git,Change} from './shared'
 import { thumbnail } from './attachments'
 import type { Picture } from './shared'
 import Markdown from 'react-markdown'
@@ -56,34 +60,27 @@ function Code({ children }: { children?: ReactNode }) {
     </section>
   )
 }
+const decorate=(children:ReactNode)=>Children.map(children,x=>typeof x==='string'?linked(x):x)
 const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }) {
   return (
     <div className="prose">
       <Markdown
+        urlTransform={url=>/^(?:https?:|[a-z]:[\\/])|^(?![a-z][a-z\d+.-]*:|\/\/)/i.test(url)?url:''}
         remarkPlugins={[gfm]}
         skipHtml
         components={{
           pre: Code,
-          img: ({ alt }) => <span>{alt}</span>,
+          p:({children})=><p>{decorate(children)}</p>,
+          li:({children})=><li>{decorate(children)}</li>,
+          td:({children})=><td>{decorate(children)}</td>,
+          code:({children})=><code>{decorate(children)}</code>,
+          img: ({alt,src}) => typeof src==='string'&&src?<LocalImage cwd={cwd} path={localUrl(src)} alt={alt}/>:<span>{alt}</span>,
           table: ({ children }) => (
             <div className="scroll">
               <table>{children}</table>
             </div>
           ),
-          a: ({ href, children }) =>
-            !href || /^(https?:|mailto:|#|\/\/)/i.test(href || '') ? (
-              <span title={href}>
-                {children} {href && <CopyText value={href} />}
-              </span>
-            ) : (
-              <button
-                className="link"
-                onClick={() => window.base.edit(cwd, decodeURIComponent(href.split('#')[0]))}
-              >
-                {children}
-                <ExternalLink />
-              </button>
-            ),
+          a:({href,children})=>href?<FileLink path={/^https?:/i.test(href)?href:localUrl(href)}>{children}</FileLink>:<span>{children}</span>
         }}
       >
         {value}
@@ -98,6 +95,7 @@ function summary(e: Entry) {
   } catch {}
   const file = typeof data.file_path === 'string' ? data.file_path : ''
   const tools: Record<string, [typeof Check, string, unknown]> = {
+    ToolSearch:[Search,'Discover tools',data.query],
     Read: [FileText, 'Read', file],
     Write: [FilePenLine, 'Write', file],
     Edit: [FilePenLine, 'Edit', file],
@@ -116,7 +114,7 @@ function summary(e: Entry) {
   }
   const [Icon, label, info] = Object.hasOwn(tools, e.tool || '')
     ? tools[e.tool!]
-    : ([Wrench, e.tool || 'Tool result', ''] as const)
+    : ([Wrench, e.tool?.startsWith('mcp__')?'MCP · '+e.tool.split('__').at(-1)!.replaceAll('_',' ').slice(0,26):e.tool?.slice(0,32)||'Tool result', ''] as const)
   return { Icon, label, file, info: typeof info === 'string' ? info : '' }
 }
 interface Location {
@@ -177,7 +175,27 @@ function PhotoView({ picture: p, cwd, session, zoom }: Location & { picture: Pic
     </button>
   )
 }
-const Row = memo(function Row({ e, result, cwd, session, zoom }: Location & { e: Entry; result?: Entry }) {
+function Activity({e,result,running,superMode,turn,cwd}:{e:Entry;result?:Entry;running?:boolean;superMode?:boolean;turn?:Git;cwd:string}){
+ const [expanded,set]=useState(false)
+ const {Icon,label,info,file}=summary(e)
+ const outcome=result||(e.kind==='result'?e:undefined)
+ const elapsed=e.at&&outcome?.at&&outcome.at>=e.at?((outcome.at-e.at)/1000).toFixed(1)+' s':''
+ const target=file.replaceAll('\\','/').toLowerCase()
+ const change=file&&/^(Edit|Write|MultiEdit)$/.test(e.tool||'')&&turn?.changes.find(a=>[a.path,cwd.replaceAll('\\','/')+'/'+a.path].some(f=>f.toLowerCase()===target))
+ return <details className={'tool timeline '+(e.parent?'child':'')} onToggle={ev=>set(ev.currentTarget.open)}>
+ <summary data-file={file||undefined}><ChevronRight/><Icon/><b>{label}</b><span className="truncate">{file?basename(file):info.slice(0,150)}</span>
+ {change&&<span title="Net file delta across the turn"><Stats items={[change]}/></span>}
+ {outcome?(outcome.failed?<AlertCircle className="red"/>:<Check className="green"/>):running?<i className={'dot active '+(superMode?'ultra':'')}/>:null}
+ </summary>
+ {expanded&&<div className="details"><header>{e.tool||e.toolId} {elapsed&&' · '+elapsed}<CopyText value={e.text}/></header>
+ {file&&<FileLink path={file}/>}
+ {e.kind==='tool'&&<pre>{e.text}</pre>}
+ {outcome&&<><header>{outcome.failed?'Failed':'Result'}<CopyText value={outcome.text}/></header><pre>{linked(outcome.text)||'No text returned'}</pre></>}
+ </div>}
+ </details>
+}
+const Row = memo(function Row({ e, result, cwd, session, zoom,running,superMode,turn }: Location & { e: Entry; result?: Entry;running?:boolean;superMode?:boolean;turn?:Git }) {
+ const [raw,setRaw]=useState(false)
   if (e.kind === 'user')
     return (
       <div className="user">
@@ -201,9 +219,10 @@ const Row = memo(function Row({ e, result, cwd, session, zoom }: Location & { e:
         <header>
           <i className="mark" />
           {e.parent ? 'Subagent' : 'Claude Code'}
+          <button className="switchRaw" onClick={()=>setRaw(!raw)}>{raw?'Rich':'Raw'}</button>
           <CopyText value={e.text} />
         </header>
-        <Prose value={e.text} cwd={cwd} />
+        {raw||e.text.includes('\x1b')?<pre className="raw">{e.text}</pre>:<Prose value={e.text} cwd={cwd} />}
       </article>
     )
   if (e.kind === 'error' || e.kind === 'notice')
@@ -213,35 +232,7 @@ const Row = memo(function Row({ e, result, cwd, session, zoom }: Location & { e:
         <span>{e.text}</span>
       </div>
     )
-  const { Icon, label, info, file } = summary(e)
-  const outcome = result || (e.kind === 'result' ? e : undefined)
-  return (
-    <details className={'tool ' + (e.parent ? 'child' : '')}>
-      <summary>
-        <ChevronRight />
-        <Icon />
-        <b>{label}</b>
-        <span className="truncate">{file ? basename(file) : info}</span>
-        {outcome && (outcome.failed ? <AlertCircle className="red" /> : <Check className="green" />)}
-      </summary>
-      {file && (
-        <button className="link" onClick={() => window.base.edit(cwd, file)}>
-          <ExternalLink />
-          {file}
-        </button>
-      )}
-      {e.kind === 'tool' && <pre>{e.text}</pre>}
-      {outcome && (
-        <>
-          <header>
-            {outcome.failed ? 'Failed' : 'Result'}
-            <CopyText value={outcome.text} />
-          </header>
-          <pre>{outcome.text || 'No text returned'}</pre>
-        </>
-      )}
-    </details>
-  )
+  return <Activity {...{e,result,cwd,running,superMode,turn}}/>
 })
 const keys = new WeakMap<Entry, number>()
 let sequence = 0
@@ -250,18 +241,19 @@ function rowKey(e: Entry) {
   return keys.get(e)
 }
 export const Messages = memo(function Messages({
-  rows,
+  rows,running,superMode,turn,
   cwd,
   session,
   zoom,
-}: Location & { rows: Entry[]; count: number }) {
+}: Location & { rows: Entry[]; count: number; running:boolean;superMode?:boolean;turn?:Git }) {
+  const last=rows.findLastIndex(e=>e.kind==='user'&&!e.parent)
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
   const tools = new Set(rows.filter((e) => e.kind === 'tool').map((e) => e.toolId))
-  return rows.map((e) =>
+  return rows.map((e,i) =>
     e.kind === 'result' && tools.has(e.toolId) ? null : (
       <Row
         key={rowKey(e)}
-        e={e}
+        e={e} running={i>last&&running} superMode={i>last?superMode:undefined} turn={i>last?turn:undefined}
         cwd={cwd}
         session={session}
         zoom={zoom}

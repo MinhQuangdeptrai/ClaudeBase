@@ -23,7 +23,7 @@ export type Chat = {
   more?: boolean
   offset: number
   info?: Extract<RunEvent, { type: 'init' }>
-  turn?: { started: number; tool?: { at: number; name: string; file: string } }
+  turn?: { started: number; tool?: { id?:string;at: number; name: string; file: string } }
   usage?: Usage
   total?: Usage
   review?: import('./shared').Git
@@ -60,6 +60,7 @@ export function receive(c: Chat, e: RunEvent) {
       if (c.info) c.info.permission = e.value
       break
     case 'entry':
+      if (c.turn && e.entry.kind==='result'&&c.turn.tool?.id===e.entry.toolId)c.turn.tool=undefined
       if (c.turn && e.entry.kind === 'tool' && e.entry.tool) {
         let file = ''
         try {
@@ -69,7 +70,7 @@ export function receive(c: Chat, e: RunEvent) {
         } catch {
           /* A truncated tool block has no usable filename. */
         }
-        c.turn.tool = { at: Date.now(), name: e.entry.tool, file }
+        c.turn.tool = { id:e.entry.toolId,at: Date.now(), name: e.entry.tool, file }
       }
       if (e.entry.kind === 'assistant' && !e.entry.parent) c.partial = ''
       c.entries.push(e.entry)

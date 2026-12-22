@@ -47,16 +47,11 @@ export function entries(message: {
   if (typeof content === 'string') return content ? [{ kind: role, text: display(content), parent }] : []
   const items: Entry[] = []
   if (!Array.isArray(content)) return items
-  let size = 0
   for (const block of content) {
     if (!record(block)) continue
-    if (size >= 128 * 1024 || items.length >= 100) {
-      items.push({ kind: 'notice', text: truncation })
-      break
-    }
     let entry: Entry
     if (block.type === 'text' && typeof block.text === 'string') {
-      entry = { kind: role, text: display(block.text) }
+      entry = { kind: role, text: redact(block.text) }
     } else if (block.type === 'image' || block.type === 'document') {
       entry = { kind: role, text: block.type === 'image' ? '[Attached image]' : '[Attached document]' }
     } else if (block.type === 'tool_use' && typeof block.name === 'string' && typeof block.id === 'string') {
@@ -64,17 +59,16 @@ export function entries(message: {
         kind: 'tool',
         tool: display(block.name, 256),
         toolId: block.id,
-        text: display(JSON.stringify(block.input ?? {}, null, 2)),
+        text: redact(JSON.stringify(block.input ?? {}, null, 2)),
       }
     } else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
       entry = {
         kind: 'result',
         toolId: block.tool_use_id,
         failed: block.is_error === true,
-        text: display(resultText(block.content)),
+        text: redact(resultText(block.content)),
       }
     } else continue // Do not expose hidden thinking, signatures, or unknown blocks.
-    size += entry.text.length
     items.push({ ...entry, parent })
   }
   return items

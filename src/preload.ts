@@ -5,6 +5,7 @@ const methods: (keyof API)[] = [
   'fullAccess',
   'catalog',
   'listFiles',
+  'describe','fileAction','external',
   'previewFile',
   'browserBounds',
   'browser',

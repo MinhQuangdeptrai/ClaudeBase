@@ -1,5 +1,5 @@
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep,resolve } from 'node:path'
 import { resolveFile } from './workspace.js'
 import { redact } from './redact.js'
 
@@ -15,6 +15,7 @@ export interface FilePage {
 export interface FilePreview {
   text: string
   note?: string
+  image?:string
 }
 
 const countLimit = 2000
@@ -87,18 +88,21 @@ export async function previewFile(cwd: string, file: string): Promise<FilePrevie
   )
     return { text: '', note: 'Private or linked file. Review it in your editor.' }
   const large = { text: '', note: 'This file exceeds the 256 KiB preview limit. Open it in your editor.' }
-  if (info.size > byteLimit) return large
+  const image=/\.(png|jpe?g|gif|webp)$/i.exec(name)?.[1].toLowerCase()
+  const limit=image?8388608:byteLimit
+  if(info.size>limit)return image?{text:'',note:'Image exceeds 8 MiB.'}:large
   const handle = await open(path, 'r')
   try {
     const current = await handle.stat()
     if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino || current.nlink > 1)
       throw Error('This file changed. Refresh and try again.')
-    const data = Buffer.alloc(byteLimit + 1)
+    const data = Buffer.alloc(limit + 1)
     const { bytesRead } = await handle.read(data)
-    if (bytesRead > byteLimit) return large
+    if (bytesRead > limit) return large
     if (!bytesRead) return { text: '', note: 'This file is empty.' }
     const bytes = data.subarray(0, bytesRead)
     const binary = { text: '', note: 'Preview is available for UTF-8 text files.' }
+    if(image)return {text:'',image:'data:image/'+(image==='jpg'?'jpeg':image)+';base64,'+bytes.toString('base64')}
     if (bytes.includes(0)) return binary
     try {
       return { text: redact(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
@@ -109,3 +113,19 @@ export async function previewFile(cwd: string, file: string): Promise<FilePrevie
     await handle.close()
   }
 }
+export async function describe(cwd:string,input:string){
+ if(!input||input.length>32768||/^[\\/]{2}|[\0-\x1f]/.test(input))throw Error('Invalid file link.')
+ const path=relative(cwd,resolve(cwd,input)).split(sep).join('/')
+ const names=parts(path)
+ const name=names.pop()
+ if(!name)throw Error('Select a file or subfolder.')
+ const folder=await directory(cwd,names)
+ const info=await lstat(join(folder,name))
+ const dir=info.isDirectory()
+ if(info.isSymbolicLink()||(!dir&&!info.isFile()))throw Error('Link unavailable.')
+ const absolute=dir?await directory(cwd,[...names,name]):await resolveFile(cwd,path)
+ const external=!dir&&/\.(?:txt|log|md|pdf|png|jpe?g|webp|gif|bmp|json|csv|zip)$/i.test(absolute)
+ const copy=!dir&&info.size<=byteLimit&&!/\.(png|jpg|jpeg|gif|webp|zip|exe|pdf)$/i.test(name)&&!credentials.test(name)&&info.nlink===1
+ return {path,absolute,dir,external,copy}
+}
+export type FileInfo=Awaited<ReturnType<typeof describe>>

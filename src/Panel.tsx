@@ -452,7 +452,7 @@ export function Panel({
               {t.kind === 'Browser' ? (
                 <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
               ) : t.kind === 'Files' ? (
-                <FileView cwd={t.cwd} attach={attach} />
+                <FileView command={t.command} request={t.request} cwd={t.cwd} attach={attach} />
               ) : t.kind === 'Review' ? (
                 t.cwd === cwd && review
               ) : (
