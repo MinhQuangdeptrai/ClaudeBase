@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,7 +18,9 @@ import {
   X,
 } from 'lucide-react'
 import { FileView } from './FileView'
-import { TerminalView } from './TerminalView'
+import '@xterm/xterm/css/xterm.css'
+import './terminal.css'
+const TerminalView = lazy(async () => ({ default: (await import('./TerminalView')).TerminalView }))
 import type { BrowserState } from './api'
 
 const icons = {
@@ -371,13 +373,15 @@ export function Panel({
               ) : t.kind === 'Review' ? (
                 visible && review
               ) : (
-                <TerminalView
-                  cwd={t.cwd}
-                  visible={visible}
-                  claude={t.kind === 'Claude'}
-                  command={t.command}
-                  onClose={() => confirmClose(t)}
-                />
+                <Suspense fallback={<small>Opening terminal…</small>}>
+                  <TerminalView
+                    cwd={t.cwd}
+                    visible={visible}
+                    claude={t.kind === 'Claude'}
+                    command={t.command}
+                    onClose={() => confirmClose(t)}
+                  />
+                </Suspense>
               )}
             </div>
           )

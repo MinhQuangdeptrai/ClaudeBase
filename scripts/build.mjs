@@ -27,6 +27,8 @@ await Promise.all([
   build({
     ...shared,
     entryPoints: ['src/ui.tsx'],
+    format: 'esm',
+    splitting: true,
     define: { 'process.env.NODE_ENV': '"production"' },
     loader: { '.woff2': 'file', '.svg': 'dataurl' },
     minify: true,

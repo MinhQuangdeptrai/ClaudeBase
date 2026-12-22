@@ -87,6 +87,28 @@ function Hero() {
     </div>
   )
 }
+function Stream({ chat, follow }: { chat: Chat; follow: { current: boolean } }) {
+  const el = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    let frame = 0
+    const write = () => {
+      frame = 0
+      if (!el.current) return
+      el.current.textContent = chat.partial
+      const view = el.current.closest('.messages')
+      if (view && follow.current) view.scrollTop = view.scrollHeight
+    }
+    write()
+    chat.streamChanged = () => {
+      if (!frame) frame = requestAnimationFrame(write)
+    }
+    return () => {
+      chat.streamChanged = undefined
+      cancelAnimationFrame(frame)
+    }
+  }, [chat, follow])
+  return <div className="partial" ref={el} />
+}
 function App() {
   const [p, setP] = useState<Prefs>()
   const [info, setInfo] = useState<Awaited<ReturnType<typeof api.info>>>()
@@ -375,6 +397,11 @@ function App() {
       const x = cache.get(e.id)
       if (!x) return
       receive(x, e)
+      if (e.type === 'delta') {
+        x.streamChanged?.()
+        return
+      }
+      if (e.type === 'entry' && e.entry.kind === 'assistant' && !e.entry.parent) x.streamChanged?.()
       if (e.type === 'end') {
         if (x.sent) {
           if (e.status === 'done') x.sent.photos.forEach((f) => discard(x.id, f))
@@ -491,11 +518,13 @@ function App() {
   })
   useLayoutEffect(() => {
     if (scroll.current && follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [c, c?.entries.length, c?.status, c?.approvals.length])
+  useLayoutEffect(() => {
     if (area.current) {
       area.current.style.height = 'auto'
       area.current.style.height = Math.min(170, area.current.scrollHeight) + 'px'
     }
-  })
+  }, [c, typed, c?.status, panels.active, panels.width, sidebar])
   if (!p) return null
   const fresh = c && !c.entries.length && !c.loading && !active(c)
   const u = c?.usage
@@ -971,8 +1000,8 @@ function App() {
                         </button>
                       )}
                       {c.loading && <small>Loading history…</small>}
-                      <Messages rows={c.entries} cwd={cwd} />
-                      {c.partial && <div className="partial">{c.partial}</div>}
+                      <Messages rows={c.entries} count={c.entries.length} cwd={cwd} />
+                      {active(c) && <Stream chat={c} follow={follow} />}
                       {active(c) && (
                         <div className="working">
                           <LoaderCircle className="spin" />

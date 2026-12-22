@@ -405,7 +405,7 @@ export class Engine {
           if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
             pending += e.delta.text
             // Coalesce rapid deltas and keep unfinished tokens together for redaction.
-            if (Date.now() - lastFlush > 32) {
+            if (Date.now() - lastFlush >= 16) {
               let split = pending.length
               while (
                 split > 0 &&

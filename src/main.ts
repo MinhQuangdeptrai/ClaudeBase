@@ -369,7 +369,9 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
       check(!busy.has(cwd) && !terminals.has(cwd) && ![...busy.values()].includes(id), 'Project busy.')
       busy.set(cwd, id)
       reserved = true
-      const native = await session(cwd, id)
+      // A fresh UUID is passed as --session-id. Only explicit resumes may
+      // attach to a transcript. A miss makes the SDK scan other worktrees.
+      const native = resume ? await session(cwd, id) : undefined
       if (cancelled.has(id)) {
         event({ type: 'end', status: 'stopped', id })
         return

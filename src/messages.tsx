@@ -179,7 +179,7 @@ function rowKey(e: Entry) {
   if (!keys.has(e)) keys.set(e, ++sequence)
   return keys.get(e)
 }
-export function Messages({ rows, cwd }: { rows: Entry[]; cwd: string }) {
+export const Messages = memo(function Messages({ rows, cwd }: { rows: Entry[]; count: number; cwd: string }) {
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
   const tools = new Set(rows.filter((e) => e.kind === 'tool').map((e) => e.toolId))
   return rows.map((e) =>
@@ -187,7 +187,7 @@ export function Messages({ rows, cwd }: { rows: Entry[]; cwd: string }) {
       <Row key={rowKey(e)} e={e} cwd={cwd} result={e.kind === 'tool' ? results.get(e.toolId) : undefined} />
     ),
   )
-}
+})
 export function Approve({ a, id }: { a: Approval; id: string }) {
   const [answers, set] = useState<Record<string, string>>({})
   const questions =

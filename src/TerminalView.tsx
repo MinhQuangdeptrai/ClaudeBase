@@ -3,8 +3,6 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Copy, Eraser, RotateCcw, SquareTerminal, Trash2 } from 'lucide-react'
 import type { TerminalEvent } from './terminal'
-import '@xterm/xterm/css/xterm.css'
-import './terminal.css'
 
 interface Props {
   cwd: string

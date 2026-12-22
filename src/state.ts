@@ -12,6 +12,7 @@ export type Chat = {
   approvals: Approval[]
   status: 'idle' | 'running' | 'stopping' | 'done' | 'failed' | 'stopped'
   partial: string
+  streamChanged?: () => void
   draft: string
   photos: Photo[]
   staging: number
@@ -63,6 +64,7 @@ export function receive(c: Chat, e: RunEvent) {
       c.partial += e.text
       break
     case 'init':
+      c.saved = true
       c.turn ??= { started: Date.now() }
       c.info = e
       break
