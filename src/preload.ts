@@ -34,6 +34,7 @@ const methods: (keyof API)[] = [
   'history',
   'picture',
   'rename',
+  'deleteSession',
   'git',
   'diff',
   'edit',

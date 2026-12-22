@@ -98,6 +98,15 @@
   width: 145px;
   padding: 6px;
 }
+.sessionMenu button.deleteSession,
+.viewMenu button.deleteSession {
+  color: #ed827d;
+  gap: 8px;
+}
+.deleteSession svg {
+  width: 15px;
+  height: 15px;
+}
 .archive,
 .projectList small {
   font-size: 11px;

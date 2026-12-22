@@ -80,6 +80,7 @@ export interface API {
   history(path: string, id: string, offset: number): Promise<History>
   picture(path: string, id: string, message: string, index: number): Promise<string>
   rename(path: string, id: string, title: string): Promise<void>
+  deleteSession(path: string, id: string): Promise<void>
   watchFiles(cwd: string | null): Promise<void>
   fileIds(cwd: string, paths: string[]): Promise<[string, string][]>
   onVisible(cb: (visible: boolean) => void): () => void

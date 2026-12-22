@@ -8,6 +8,7 @@ import {
   Search,
   MessageSquare,
   Archive,
+  Trash2,
   Ellipsis,
   Tag,
 } from 'lucide-react'
@@ -63,10 +64,18 @@ export function Projects({
   rev,
   low,
   items,
+  remove,
   more,
   loading,
   paint,
-}: Props & { limit: number; items: Session[]; more?: () => void; loading: boolean; paint: () => void }) {
+}: Props & {
+  limit: number
+  items: Session[]
+  remove: (id: string) => void
+  more?: () => void
+  loading: boolean
+  paint: () => void
+}) {
   const [folded, fold] = useState(''),
     [counts, count] = useState<Record<string, number>>({}),
     [archive, show] = useState(false),
@@ -196,6 +205,19 @@ export function Projects({
                               }}
                             />
                           </label>
+                          {(!x || x.saved) && (
+                            <button
+                              className="deleteSession"
+                              disabled={!!x && active(x)}
+                              onClick={() => {
+                                choose('')
+                                remove(s.id)
+                              }}
+                            >
+                              <Trash2 />
+                              Delete session
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

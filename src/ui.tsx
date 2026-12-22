@@ -538,6 +538,62 @@ function App() {
     localStorage.setItem('manager.root', cwd)
     select(x)
   }
+  async function removeSession(id: string) {
+    const x = cache.get(id)
+    if (id === localStorage.getItem('manager.id') || x?.side || x?.manager || !cwd) return
+    if (
+      x &&
+      (active(x) ||
+        x.loading ||
+        x.staging ||
+        x.queued ||
+        native.some((n) => n.chat === x) ||
+        (x.secondary && active(x.secondary)))
+    )
+      return error('Stop the active session or Side Chat before deleting.')
+    if (x && (x.draft || x.files.length || x.photos.length || x.quote || x.secondary?.draft))
+      return error('Save or clear your draft before deleting this session.')
+    try {
+      await api.deleteSession(cwd, id)
+      const selected = open.get(cwd)?.id === id
+      if (x) {
+        releasePictures(x.entries)
+        if (x.secondary) {
+          releasePictures(x.secondary.entries)
+          cache.delete(x.secondary.id)
+        }
+      }
+      cache.delete(id)
+      selections.delete(id)
+      if (selected) open.delete(cwd)
+      if (access === id) allowPanels('')
+      setTabs((rows) => rows.filter((t) => t.id !== id))
+      setList((rows) => rows.filter((t) => t.id !== id))
+      setP((prev) => {
+        if (!prev) return prev
+        const selected = { ...prev.selected },
+          interrupted = { ...prev.interrupted }
+        if (selected[cwd] === id) delete selected[cwd]
+        if (interrupted[cwd] === id) delete interrupted[cwd]
+        return { ...prev, selected, interrupted }
+      })
+      if (selected && current.current === cwd) start()
+      delete meta[id]
+      localStorage.setItem('session.meta', JSON.stringify(meta))
+      localStorage.setItem(
+        'manager.audit',
+        JSON.stringify(
+          JSON.parse(localStorage.getItem('manager.audit') || '[]').filter(
+            (row: { id: string }) => row.id !== id,
+          ),
+        ),
+      )
+    } catch (e) {
+      error(clean(e))
+    } finally {
+      refresh()
+    }
+  }
   function closeTab(t: Tab) {
     const rest = visibleTabs.filter((x) => x.id !== t.id)
     setTabs(rest)
@@ -1619,6 +1675,7 @@ function App() {
             </div>
 
             <Projects
+              remove={removeSession}
               roots={p.roots}
               cwd={cwd}
               cache={cache}
@@ -1703,6 +1760,16 @@ function App() {
                 ) : (
                   <button aria-pressed={dashboard} onClick={() => manage(true)}>
                     Sessions
+                  </button>
+                )}
+                {c.saved && !c.manager && (
+                  <button
+                    className="deleteSession"
+                    disabled={active(c) || ownsTerminal}
+                    onClick={() => void removeSession(c.id)}
+                  >
+                    <Trash2 />
+                    Delete session
                   </button>
                 )}
               </div>

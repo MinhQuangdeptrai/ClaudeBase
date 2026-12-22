@@ -10,7 +10,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
+import {
+  listSessions,
+  getSessionInfo,
+  deleteSession as deleteNativeSession,
+} from '@anthropic-ai/claude-agent-sdk'
 import { Engine, detect, inspectModels } from './engine'
 import { Images } from './images'
 import { catalog } from './catalog'
@@ -548,6 +552,38 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       if (entry.messageId && ultraReplies.has(replyKey(id, entry.messageId))) entry.ultra = true
     return page
   },
+  async deleteSession(cwd, id) {
+    root(cwd)
+    uuid(id)
+    const idle = () =>
+      check(
+        !quitting &&
+          !updating &&
+          !starting.has(id) &&
+          !queued.has(id) &&
+          desk?.id !== id &&
+          !busy.has(cwd) &&
+          !terminals.has(cwd) &&
+          !readers.has(id),
+        'Session or workspace busy. Finish the active task first.',
+      )
+    idle()
+    await available(cwd, id)
+    const item = await session(cwd, id)
+    check(item?.cwd && item.sessionId === id, 'Cannot verify this session in the selected project.')
+    idle()
+    busy.set(cwd, id)
+    try {
+      await deleteNativeSession(id, { dir: cwd })
+      state.delete(id)
+      if (panelGrant?.id === id) panelGrant = undefined
+      if (prefs.selected[cwd] === id) delete prefs.selected[cwd]
+      if (prefs.interrupted[cwd] === id) delete prefs.interrupted[cwd]
+      save()
+    } finally {
+      busy.delete(cwd)
+    }
+  },
   async rename(cwd, id, title) {
     check(!updating, 'CLI update in progress.')
     await available(root(cwd), uuid(id))
@@ -929,7 +965,14 @@ else {
             e.senderFrame?.url === pathToFileURL(page).href,
         )
         const started = performance.now()
-        const sessionId = k === 'run' ? args[0]?.id : ['stop', 'approve'].includes(k) ? args[0] : undefined
+        const sessionId =
+          k === 'deleteSession'
+            ? args[1]
+            : k === 'run'
+              ? args[0]?.id
+              : ['stop', 'approve'].includes(k)
+                ? args[0]
+                : undefined
         const fields = { method: k, correlationId: randomUUID(), sessionId }
         const frequent = ['browserBounds', 'terminalInput', 'terminalResize', 'ping', 'telemetry'].includes(k)
         if (!frequent) trace('ipc', 'request', fields)

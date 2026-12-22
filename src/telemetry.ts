@@ -10,7 +10,7 @@ const events =
     ' ',
   )
 const methods =
-  'prefs pet copyText diagnostics fullAccess catalog listFiles watchFiles fileIds describe fileAction external previewFile panelAccess panelReady browserBounds browser terminalStart terminalInput terminalResize terminalClose image removeImage info discover project forget select settings sessions history picture rename git diff edit config attach ping doctor maintenance desktop desktopStatus stamp run approve stop telemetry'.split(
+  'prefs pet copyText diagnostics fullAccess catalog listFiles watchFiles fileIds describe fileAction external previewFile panelAccess panelReady browserBounds browser terminalStart terminalInput terminalResize terminalClose image removeImage info discover project forget select settings sessions history picture rename deleteSession git diff edit config attach ping doctor maintenance desktop desktopStatus stamp run approve stop telemetry'.split(
     ' ',
   )
 const codes = 'ERROR ENOENT EACCES EPERM EBUSY EPIPE ECONNRESET ETIMEDOUT EINVAL ERR_INVALID_ARG_TYPE'.split(
