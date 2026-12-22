@@ -7,6 +7,19 @@ import { journal, records } from '../src/telemetry.ts'
 import { serveDiagnostics, live } from '../src/diagnostic-pipe.ts'
 import { createConnection } from 'node:net'
 
+test('first error after a truncated crash tail remains readable on restart', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cb-restart-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'events.jsonl')
+  journal(dir).write('app', 'quit')
+  await appendFile(file, '{"timestamp":"')
+  journal(dir).write('renderer', 'crash', { exitCode: 17 })
+  assert.deepEqual(
+    (await records(dir)).map((r) => r.event),
+    ['crash', 'quit'],
+  )
+})
+
 test('journal limits, rotation, payload denial, forged fields and truncated tail', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'cb-log-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

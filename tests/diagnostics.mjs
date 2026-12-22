@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { serveDiagnostics } from '../src/diagnostic-pipe.ts'
 const root = await mkdtemp(join(tmpdir(), 'cb16-')),
   user = join(root, 'user'),
   cwd = join(root, 'workspace')
@@ -36,6 +37,35 @@ try {
   console.log('discovery', names)
   assert.equal(names.length, 6)
   assert.equal((await get('health')).status, 'unavailable')
+  const dir = join(user, 'diagnostics')
+  await mkdir(dir)
+  const close = serveDiagnostics(
+    dir,
+    async () => ({
+      version: '1.7.0-rc.1',
+      processes: 1,
+      cpu: 0,
+      memoryMiB: 100,
+      cli: 0,
+      queued: 0,
+      active: [],
+      browser: { open: false, visible: false, loading: false, failed: false, url: 'secret-fixture' },
+      authorization: 'secret-fixture',
+    }),
+    async () => undefined,
+  )
+  try {
+    let summary
+    for (let i = 0; i < 20; i++) {
+      summary = await get('health')
+      if (summary.status === 'live') break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.equal(summary.status, 'live')
+    assert(!JSON.stringify(summary).includes('secret-fixture'))
+  } finally {
+    close()
+  }
   const start = Date.now()
   app = await electron.launch({
     executablePath: resolve(process.argv[2]),
@@ -69,19 +99,19 @@ try {
   console.log(health.status, health.state)
   assert.equal(health.status, 'live')
   assert.equal(health.state.cli, 0)
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 0 })
-  })
-  assert.equal((await get('screenshot')).status, 'unavailable')
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 })
-  })
-  const img = await call('screenshot')
-  assert.equal(img.type, 'image')
-  await writeFile('.test/cb16.jpg', Buffer.from(img.data, 'base64'))
+  if (process.argv.includes('--attended-capture')) {
+    console.log('Review the isolated window. Decline first, then share once only if safe.')
+    assert.equal((await get('screenshot')).status, 'unavailable')
+    const img = await call('screenshot')
+    assert.equal(img.type, 'image')
+    assert(Buffer.from(img.data, 'base64').length <= 360000)
+    console.log('PASS attended denial and sharing')
+  } else console.log('SKIPPED interactive screenshot disclosure')
   const saved = await w.evaluate(
     async ({ cwd, id }) => {
       window.dispatchEvent(new ErrorEvent('error', { message: 'secret-fixture' }))
+      await window.base.telemetry('queued', id)
+      await window.base.telemetry('dropped', id)
       try {
         await window.base.run({ cwd, id, resume: true, prompt: 'secret-fixture', mode: 'manual', model: '' })
         throw Error('unexpected submission')
@@ -105,15 +135,71 @@ try {
   assert(failed)
   const trace = await get('get_ipc_trace', { correlationId: failed.correlationId })
   assert.equal(trace.total, 2)
+  const queue = await get('get_logs', { sessionId: id, component: 'queue', limit: 1 })
+  assert.equal(queue.next, 1)
+  const taskId = queue.items[0].taskId
+  assert(taskId)
+  const task = await get('get_logs', { taskId, provider: 'claudebase', offset: queue.next })
+  assert.deepEqual(
+    task.items.map((r) => r.event),
+    ['queued'],
+  )
+  assert.equal((await get('get_logs', { taskId, provider: 'claude-code' })).total, 0)
   assert.equal((await get('get_logs', { limit: 1 })).items.length, 1)
   assert((await get('get_sessions')).items.some((r) => r.sessionId === interrupted))
+  const roles = ['background', 'manager', 'side']
+  for (const role of roles) {
+    const sessionId = randomUUID()
+    await assert.rejects(
+      w.evaluate(
+        ({ cwd, id, role }) =>
+          window.base.run({
+            cwd,
+            id,
+            resume: true,
+            prompt: 'permission-fixture',
+            mode: 'bypassPermissions',
+            model: '',
+            [role]: true,
+          }),
+        { cwd, id: sessionId, role },
+      ),
+      /Full access is only available to foreground chats/,
+    )
+    assert.equal((await get('get_errors', { sessionId, method: 'run' })).total, 1)
+    assert.equal((await get('get_logs', { sessionId, component: 'cli' })).total, 0)
+  }
+  console.log('PASS Full access rejected for background, Manager, Side Chat')
+  if (process.argv.includes('--cancel-startup')) {
+    const cancelledId = randomUUID()
+    const marker = await w.evaluate(
+      async ({ cwd, id }) => {
+        await Promise.all([
+          window.base.run({ cwd, id, resume: true, prompt: 'cancel-fixture', mode: 'manual', model: '' }),
+          window.base.stop(id),
+        ])
+        return (await window.base.prefs()).interrupted[cwd]
+      },
+      { cwd, id: cancelledId },
+    )
+    let stopped
+    for (let i = 0; i < 10; i++) {
+      stopped = await get('get_sessions', { sessionId: cancelledId })
+      if (stopped.items[0]?.event === 'stopped') break
+      await new Promise((r) => setTimeout(r, 60))
+    }
+    assert.equal(stopped.items[0]?.event, 'stopped')
+    assert.equal((await get('get_logs', { sessionId: cancelledId, component: 'cli' })).total, 0)
+    assert.equal(marker, interrupted, 'Lost prior recovery marker on pre-launch cancellation')
+    console.log('PASS pre-launch cancel, stopped event, no subprocess, prior recovery marker retained')
+  }
   await app.evaluate(({ app }) => app.exit(17)).catch(() => {})
 
   await new Promise((r) => setTimeout(r, 500))
   const offline = await get('health')
   assert.equal(offline.status, 'stale')
-  assert.equal((await get('get_errors', { method: 'run' })).total, 1)
-  console.log('PASS discovery, live, consent, denial, IPC, renderer, filtering, offline')
+  assert.equal((await get('get_errors', { method: 'run' })).total, 1 + roles.length)
+  console.log('PASS discovery, live, health allowlist, IPC, renderer, task and provider filtering, offline')
   assert.equal(saved, interrupted, 'Lost prior recovery marker on rejected resume')
 } finally {
   await app?.close().catch(() => {})

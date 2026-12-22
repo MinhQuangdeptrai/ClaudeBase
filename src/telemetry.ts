@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, mkdirSync, renameSync, statSync, openSync, readSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
@@ -65,6 +65,16 @@ export function journal(dir: string) {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     size = statSync(file).size
+    // Keep a torn final record separate from the first event of the next launch.
+    if (size > 0 && size < limit) {
+      const fd = openSync(file, 'r')
+      try {
+        const last = Buffer.alloc(1)
+        if (readSync(fd, last, 0, 1, size - 1) && last[0] !== 10) pending.push('\n')
+      } finally {
+        closeSync(fd)
+      }
+    }
   } catch {}
   function flush() {
     clearTimeout(timer)
