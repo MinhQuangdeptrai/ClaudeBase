@@ -1,18 +1,63 @@
-export interface Session {id:string; title:string; time:number}
-export interface Entry {kind:'user'|'assistant'|'tool'|'result'|'error'|'notice'; text:string; tool?:string; toolId?:string; failed?:boolean; parent?:string}
-export interface History {entries:Entry[]; more:boolean; next:number}
-export interface Change {path:string; status:string}
-export interface Git {branch:string; changes:Change[]; note?:string}
-export interface Detection {path:string; version:string; error?:string}
-export interface Run {cwd:string; id:string; resume:boolean; prompt:string; model:string; mode:'manual'|'plan'|'acceptEdits'; images?:{media_type:'image/jpeg'|'image/png'|'image/gif'|'image/webp'; data:string}[]}
-export interface Usage {input?:number; output?:number; cost?:number; duration?:number; context?:number; limit?:number}
-export interface Approval {requestId:string; tool:string; input:Record<string,unknown>; reason?:string}
+export interface Session {
+  id: string
+  title: string
+  time: number
+}
+export interface Entry {
+  kind: 'user' | 'assistant' | 'tool' | 'result' | 'error' | 'notice'
+  text: string
+  tool?: string
+  toolId?: string
+  failed?: boolean
+  parent?: string
+}
+export interface History {
+  entries: Entry[]
+  more: boolean
+  next: number
+}
+export interface Change {
+  path: string
+  status: string
+}
+export interface Git {
+  branch: string
+  changes: Change[]
+  note?: string
+}
+export interface Detection {
+  path: string
+  version: string
+  error?: string
+}
+export interface Run {
+  cwd: string
+  id: string
+  resume: boolean
+  prompt: string
+  model: string
+  mode: 'manual' | 'plan' | 'acceptEdits'
+  images?: { media_type: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; data: string }[]
+}
+export interface Usage {
+  input?: number
+  output?: number
+  cost?: number
+  duration?: number
+  context?: number
+  limit?: number
+}
+export interface Approval {
+  requestId: string
+  tool: string
+  input: Record<string, unknown>
+  reason?: string
+}
 export type EventData =
- | {type:'entry'; entry:Entry}
- | {type:'delta'; text:string}
- | {type:'approval'; approval:Approval}
- | {type:'resolved'; requestId:string}
- | {type:'init'; model:string; commands:string[]; mcp:string[]; skills:string[]}
- | {type:'end'; status:'done'|'stopped'|'failed'; usage?:Usage; error?:string}
-export type RunEvent=EventData & {id:string}
-
+  | { type: 'entry'; entry: Entry }
+  | { type: 'delta'; text: string }
+  | { type: 'approval'; approval: Approval }
+  | { type: 'resolved'; requestId: string }
+  | { type: 'init'; model: string; commands: string[]; mcp: string[]; skills: string[] }
+  | { type: 'end'; status: 'done' | 'stopped' | 'failed'; usage?: Usage; error?: string }
+export type RunEvent = EventData & { id: string }

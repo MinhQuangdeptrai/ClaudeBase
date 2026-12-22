@@ -1,0 +1,1210 @@
+import { useEffect, useLayoutEffect, useState, useReducer, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import { stage, discard, type Photo } from './attachments'
+import {
+  ImagePlus,
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileCode2,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  GitCompare,
+  Globe,
+  History,
+  Layers,
+  LoaderCircle,
+  MessageSquare,
+  Minus,
+  PanelLeft,
+  Paperclip,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Slash,
+  Square,
+  SquarePen,
+  SquareTerminal,
+  Terminal,
+  Trash2,
+  X,
+  BookOpen,
+  Map as MapIcon,
+  ScanSearch,
+  CornerDownLeft,
+} from 'lucide-react'
+import { chat, receive, active, age, basename, type Chat } from './state'
+import { Messages, Approve, CopyText } from './messages'
+import type { Prefs, Theme } from './api'
+import type { Run, Session, Git } from './shared'
+import './style.css'
+import './photos.css'
+
+const api = window.base
+const cache = new Map<string, Chat>()
+const open = new Map<string, Chat>()
+const modeNames = { manual: 'Ask before edits', plan: 'Plan mode', acceptEdits: 'Accept edits' }
+const suggestions = [
+  [
+    BookOpen,
+    'Explain project',
+    'Walk me through the architecture of this project and the most important files.',
+  ],
+  [ScanSearch, 'Review changes', 'Review my current Git changes for bugs and regressions.'],
+  [MapIcon, 'Plan a feature', 'Help me plan the implementation of '],
+] as const
+function clean(err: unknown) {
+  return String(err).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '')
+}
+function Hero() {
+  return (
+    <div className="hero">
+      <div className="dots" />
+      <span>+</span>
+      <span>+</span>
+      <span>+</span>
+      <span>+</span>
+      <i className="mark" />
+    </div>
+  )
+}
+function App() {
+  const [p, setP] = useState<Prefs>()
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof api.info>>>()
+  const [recent, setRecent] = useState<string[]>([])
+  const [list, setList] = useState<Session[]>([])
+  const [q, query] = useState('')
+  const [limit, setLimit] = useState(60)
+  const [searching, setSearching] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const [preview, previewImage] = useState<Photo>()
+  const [drag, setDrag] = useState(false)
+  const [view, setView] = useState('')
+  const [err, error] = useState('')
+  const [file, setFile] = useState('')
+  const [patch, setPatch] = useState('')
+  const [consoles, setConsoles] = useState<string[]>([])
+  const [sidebar, side] = useState(true)
+  const [changes, show] = useState(false)
+  const [git, setGit] = useState<Git>()
+  const [mode, setMode] = useState<Run['mode']>('manual')
+  const [rev, refresh] = useReducer((x) => x + 1, 0)
+  const [, paint] = useReducer((x) => x + 1, 0)
+  const [filter, setFilter] = useState('')
+  const area = useRef<HTMLTextAreaElement>(null),
+    scroll = useRef<HTMLDivElement>(null),
+    follow = useRef(true)
+  const cwd = p?.cwd || ''
+  const c = open.get(cwd)
+  const running = [...cache.values()].filter(active)
+  const busy = running.find((x) => x.cwd === cwd)
+  const current = useRef(cwd)
+  current.current = cwd
+  function select(x: Chat) {
+    cache.set(x.id, x)
+    open.set(x.cwd, x)
+    follow.current = true
+    setView('')
+    paint()
+    void api.select(x.cwd, x.saved || x.entries.length ? x.id : '')
+    for (const [key, t] of cache)
+      if (
+        cache.size > 10 &&
+        !active(t) &&
+        !t.draft &&
+        !t.files.length &&
+        !t.photos.length &&
+        !t.staging &&
+        open.get(t.cwd) !== t
+      )
+        cache.delete(key)
+    setTimeout(() => area.current?.focus(), 30)
+  }
+  function start() {
+    if (cwd) {
+      select(chat(cwd))
+      query('')
+    } else void project()
+  }
+  async function read(x: Chat, more = false) {
+    if (x.loading) return
+    x.loading = true
+    paint()
+    try {
+      const h = await api.history(x.cwd, x.id, more ? x.offset : 0)
+      const el = scroll.current,
+        prev = el?.scrollHeight || 0
+      x.entries = more ? [...h.entries, ...x.entries] : h.entries
+      x.more = h.more
+      x.offset = h.next
+      if (more && el)
+        requestAnimationFrame(() => {
+          if (scroll.current === el) el.scrollTop += el.scrollHeight - prev
+        })
+    } catch (e) {
+      error(clean(e))
+      cache.delete(x.id)
+      if (open.get(x.cwd) === x) select(chat(x.cwd))
+    } finally {
+      x.loading = false
+      paint()
+    }
+  }
+  function switchTo(s: Session, path = cwd) {
+    const old = cache.get(s.id)
+    if (old && old.cwd === path) {
+      select(old)
+      return
+    }
+    const x = chat(path, s)
+    select(x)
+    void read(x)
+  }
+  function load(prefs: Prefs) {
+    const path = prefs.cwd
+    setP(prefs)
+    setView('')
+    query('')
+    setList([])
+    setGit(undefined)
+    setFile('')
+    setMode('manual')
+    if (!path) {
+      void api.discover().then(setRecent)
+      return
+    }
+    const id = prefs.selected[path]
+    if (!open.has(path)) {
+      if (id) switchTo({ id, title: 'Session', time: 0 }, path)
+      else select(chat(path))
+    }
+    if (prefs.interrupted[path] && !running.some((x) => x.cwd === path))
+      error('Previous shutdown interrupted a turn. Check the native history and changes.')
+    refresh()
+  }
+  async function project(path?: string) {
+    const next = await api.project(path)
+    load(next)
+  }
+  function update(x: Chat = elected()) {
+    paint()
+    if (!active(x)) requestAnimationFrame(() => area.current?.focus())
+  }
+  function elected() {
+    return open.get(current.current)!
+  }
+  function draft(v: string) {
+    if (c) {
+      c.draft = v
+      setView('')
+      update(c)
+    }
+  }
+  async function add(files: File[]) {
+    if (!c || !files.length || active(c)) return
+    c.staging++
+    paint()
+    try {
+      for (const file of files) {
+        try {
+          const photo = await stage(c.id, file)
+          if (cache.has(c.id)) c.photos.push(photo)
+          else discard(c.id, photo)
+        } catch (e) {
+          error(clean(e))
+        }
+      }
+    } finally {
+      c.staging--
+      update(c)
+    }
+  }
+  function removePhoto(x: Chat, f: Photo) {
+    x.photos = x.photos.filter((i) => i.id !== f.id)
+    discard(x.id, f)
+    setView('')
+    previewImage(undefined)
+    paint()
+  }
+  async function send() {
+    const x = c
+    if (
+      !x ||
+      busy ||
+      consoles.includes(cwd) ||
+      x.staging ||
+      x.loading ||
+      (!x.draft.trim() && !x.photos.length)
+    )
+      return
+    const prompt = [
+      x.draft.trim(),
+      ...x.files.map((f) => '@' + JSON.stringify(f.replaceAll('\\', '/'))),
+    ].join('\n')
+    const before = x.draft,
+      files = x.files,
+      photos = x.photos
+    if (photos.length) x.sent = { photos, draft: before, files }
+    x.photos = []
+    if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
+    x.status = 'running'
+    x.usage = undefined
+    x.draft = ''
+    x.files = []
+    x.entries.push({
+      kind: 'user',
+      text:
+        prompt +
+        (photos.length
+          ? '\n[' + photos.length + ' image' + (photos.length > 1 ? 's' : '') + ' attached]'
+          : ''),
+    })
+    follow.current = true
+    query('')
+    setView('')
+    paint()
+    try {
+      await api.run({
+        cwd,
+        id: x.id,
+        resume: x.saved,
+        prompt,
+        imageIds: photos.map((f) => f.id),
+        model: p!.model,
+        mode,
+      })
+    } catch (e) {
+      x.entries.pop()
+      x.sent = undefined
+      x.photos = photos
+      x.draft = before
+      x.files = files
+      x.status = 'failed'
+      error(clean(e))
+      paint()
+    }
+  }
+  function stop() {
+    if (c && active(c)) {
+      c.status = 'stopping'
+      paint()
+      void api.stop(c.id)
+    }
+  }
+  async function settings(theme: Theme, model: string) {
+    await api.settings(theme, model)
+    setP({ ...p!, theme, model })
+    setView('')
+  }
+  useEffect(() => {
+    const oops = (e: PromiseRejectionEvent) => {
+      e.preventDefault()
+      error(clean(e.reason))
+    }
+    window.addEventListener('unhandledrejection', oops)
+    void api.prefs().then(load)
+    void api.info().then(setInfo)
+    const off = api.onEvent((e) => {
+      const x = cache.get(e.id)
+      if (!x) return
+      receive(x, e)
+      if (e.type === 'end') {
+        if (x.sent) {
+          if (e.status === 'done') x.sent.photos.forEach((f) => discard(x.id, f))
+          else {
+            x.photos = x.sent.photos
+            if (!x.draft) {
+              x.draft = x.sent.draft
+              x.files = x.sent.files
+            }
+            if (e.status === 'failed')
+              x.entries.push({
+                kind: 'notice',
+                text: 'Images kept for retry. Verify that the selected model and gateway accept image input, or remove the images.',
+              })
+          }
+          x.sent = undefined
+        }
+        refresh()
+        if (x === elected()) requestAnimationFrame(() => area.current?.focus())
+      }
+      paint()
+    })
+    return () => {
+      off()
+      window.removeEventListener('unhandledrejection', oops)
+    }
+  }, [])
+  useEffect(() => {
+    if (!cwd) return
+    let valid = true
+    setSearching(true)
+    setLimit(60)
+    const t = setTimeout(
+      () =>
+        api
+          .sessions(cwd, q)
+          .then((rows) => {
+            if (!valid) return
+            for (const s of rows) {
+              const x = cache.get(s.id)
+              if (x) {
+                x.saved = true
+                x.title = s.title
+              }
+            }
+            setList(rows)
+          })
+          .catch((e) => {
+            if (valid) error(clean(e))
+          })
+          .finally(() => {
+            if (valid) setSearching(false)
+          }),
+      q ? 300 : 0,
+    )
+    return () => {
+      valid = false
+      clearTimeout(t)
+    }
+  }, [cwd, q, rev])
+  useEffect(() => {
+    if (!cwd) return
+    let valid = true
+    api.git(cwd).then((g) => {
+      if (valid) setGit(g)
+    })
+    return () => {
+      valid = false
+    }
+  }, [cwd, rev])
+  useEffect(() => {
+    if (!file || !cwd) return
+    let valid = true
+    setPatch('Loading…')
+    api
+      .diff(cwd, file)
+      .then((v) => {
+        if (valid) setPatch(v)
+      })
+      .catch((e) => {
+        if (valid) setPatch(clean(e))
+      })
+    return () => {
+      valid = false
+    }
+  }, [file, cwd, rev])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (view) setView('')
+        else if (q) query('')
+        else if (c && active(c)) stop()
+        else show(false)
+      }
+      if (view) return
+      if (e.ctrlKey && e.key === 'n') start()
+      if (e.ctrlKey && e.key === ',') setView('Settings')
+      if (e.ctrlKey && e.key === 'k') {
+        side(true)
+        setTimeout(() => document.querySelector<HTMLInputElement>('#search')?.focus(), 60)
+      }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  })
+  useLayoutEffect(() => {
+    if (scroll.current && follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
+    if (area.current) {
+      area.current.style.height = 'auto'
+      area.current.style.height = Math.min(170, area.current.scrollHeight) + 'px'
+    }
+  })
+  if (!p) return null
+  const fresh = c && !c.entries.length && !c.loading && !active(c)
+  const u = c?.usage
+  const items = list.slice(0, limit)
+  if (!q)
+    for (const x of cache.values())
+      if (
+        x.cwd === cwd &&
+        !items.some((s) => s.id === x.id) &&
+        (!x.saved || active(x)) &&
+        (x.entries.length || active(x) || x.draft || x.photos.length || x.files.length)
+      )
+        items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
+  const sessionName = c?.title || 'New session'
+  const toggle = (v: string) => {
+    setFilter('')
+    setView(view === v ? '' : v)
+  }
+  const terminal = async () => {
+    if (consoles.includes(cwd)) return
+    setView('')
+    setConsoles((l) => [...l, cwd])
+    try {
+      await api.console(cwd, c?.saved ? c.id : '')
+      if (c?.saved && !active(c)) void read(c)
+    } finally {
+      setConsoles((l) => l.filter((k) => k !== cwd))
+      refresh()
+    }
+  }
+  const projects = (
+    <>
+      <button className="row" onClick={() => project()}>
+        <FolderPlus />
+        Open folder
+        <Plus />
+      </button>
+      {p.roots.map((path) => (
+        <div key={path} className="pair">
+          <button title={path} className="row" onClick={() => project(path)}>
+            <Folder />
+            <span className="truncate">{basename(path)}</span>
+            {path === cwd && <Check />}
+          </button>
+          <button
+            title="Forget folder without deleting files"
+            className="icon"
+            onClick={async () => {
+              const next = await api.forget(path)
+              open.delete(path)
+              for (const [k, x] of cache)
+                if (x.cwd === path) {
+                  x.photos.forEach((f) => discard(x.id, f))
+                  cache.delete(k)
+                }
+              load(next)
+            }}
+          >
+            <Minus />
+          </button>
+        </div>
+      ))}
+    </>
+  )
+  const composer = c && (
+    <div className="compose">
+      <input
+        ref={picker}
+        hidden
+        type="file"
+        aria-label="Select images"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        multiple
+        onChange={(e) => {
+          void add(Array.from(e.target.files || []))
+          e.target.value = ''
+        }}
+      />
+      {(c.photos.length > 0 || c.staging > 0) && (
+        <div className="photos">
+          {c.photos.map((f) => (
+            <div key={f.id}>
+              <button
+                className="thumb"
+                title={'Preview ' + f.name}
+                onClick={() => {
+                  previewImage(f)
+                  setView('Image preview')
+                }}
+              >
+                <img src={f.url} alt={f.name} />
+              </button>
+              <button className="remove" title="Remove image" onClick={() => removePhoto(c, f)}>
+                <X />
+              </button>
+            </div>
+          ))}
+          {c.staging > 0 && <LoaderCircle className="spin" />}
+        </div>
+      )}
+      {c.files.length > 0 && (
+        <div className="files">
+          {c.files.map((f) => (
+            <button
+              key={f}
+              title={f}
+              onClick={() => {
+                c.files = c.files.filter((x) => x !== f)
+                paint()
+              }}
+            >
+              <FileCode2 />
+              {basename(f)}
+              <X />
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={area}
+        autoFocus
+        aria-label="Prompt"
+        rows={1}
+        value={c.draft}
+        placeholder={fresh ? 'Ask Claude to build, fix, or explore…' : 'Message Claude Code…'}
+        onChange={(e) => {
+          c.draft = e.target.value
+          paint()
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void send()
+          }
+        }}
+      />
+      <footer>
+        <button
+          title="Attach images (paste or drop)"
+          disabled={active(c)}
+          className="icon"
+          onClick={() => picker.current?.click()}
+        >
+          <ImagePlus />
+        </button>
+        <button
+          title="Reference project files"
+          className="icon"
+          onClick={async () => {
+            c.files = [...new Set([...c.files, ...(await api.attach(cwd))])]
+            update(c)
+          }}
+        >
+          <Paperclip />
+        </button>
+        <button className="icon" title="Commands and skills" onClick={() => toggle('Commands')}>
+          <Slash />
+        </button>
+        <span className="divider" />
+        <button title="Model" onClick={() => toggle('Model')}>
+          <Layers />
+          <span className="truncate">{p.model || 'CLI default'}</span>
+          <ChevronDown />
+        </button>
+        <button title="Permission mode" onClick={() => toggle('Permissions')}>
+          <ShieldCheck />
+          {modeNames[mode]}
+          <ChevronDown />
+        </button>
+        {active(c) ? (
+          <button className="send" title="Stop turn (Esc)" onClick={stop}>
+            <Square fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            className="send"
+            title="Send (Enter)"
+            disabled={
+              !!busy ||
+              consoles.includes(cwd) ||
+              !!c.staging ||
+              (!c.draft.trim() && !c.photos.length) ||
+              c.loading ||
+              !!info?.error
+            }
+            onClick={send}
+          >
+            <ArrowUp />
+          </button>
+        )}
+      </footer>
+    </div>
+  )
+  return (
+    <div
+      className={'app ' + p.theme}
+      onPaste={(e) => {
+        if (!c || view || !e.clipboardData.files.length) return
+        e.preventDefault()
+        if (active(c)) {
+          error('Wait for the turn to finish before attaching images.')
+          return
+        }
+        void add(Array.from(e.clipboardData.files))
+      }}
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (c && !view && !active(c) && e.dataTransfer.types.includes('Files')) setDrag(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.relatedTarget) setDrag(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDrag(false)
+        if (c && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
+        else error('Open an idle conversation to add images.')
+      }}
+    >
+      {drag && <div className="drop">Drop images to attach</div>}
+      {sidebar && (
+        <aside>
+          <header>
+            <i className="mark" />
+            ClaudeBase
+            <button className="icon" title="Hide sidebar" onClick={() => side(false)}>
+              <PanelLeft />
+            </button>
+          </header>
+          <button className="new" onClick={start}>
+            <SquarePen />
+            {cwd ? 'New session' : 'Open project'}
+            <kbd>Ctrl N</kbd>
+          </button>
+          {cwd && (
+            <label className="search">
+              <Search />
+              <input
+                id="search"
+                type="search"
+                placeholder="Search sessions"
+                value={q}
+                onChange={(e) => query(e.target.value)}
+                maxLength={500}
+              />
+              {!q && <kbd>Ctrl K</kbd>}
+            </label>
+          )}
+          <div className="caption">
+            Projects
+            <button className="icon" title="Open project" onClick={() => project()}>
+              <FolderPlus />
+            </button>
+          </div>
+          <div className="roots">
+            {p.roots.map((path) => (
+              <button
+                key={path}
+                className={'row ' + (path === cwd ? 'selected' : '')}
+                title={path}
+                onClick={() => (path === cwd ? toggle('Projects') : project(path))}
+              >
+                <FolderOpen />
+                <span className="truncate">{basename(path)}</span>
+                {running.some((x) => x.cwd === path) ? (
+                  <i className="dot" />
+                ) : (
+                  path === cwd && <ChevronDown />
+                )}
+              </button>
+            ))}
+            {!cwd && <small>Open a folder to access its Claude Code sessions.</small>}
+          </div>
+          <div className="caption">
+            Sessions
+            {cwd && (
+              <button
+                title="Refresh sessions"
+                className="icon"
+                onClick={() => {
+                  if (c?.saved && !active(c)) void read(c)
+                  refresh()
+                }}
+              >
+                <RefreshCw className={searching ? 'spin' : ''} />
+              </button>
+            )}
+          </div>
+          <nav>
+            {!items.length && !searching && <small>{q ? 'No matching sessions' : 'No sessions yet'}</small>}
+            {items.map((s) => {
+              const x = cache.get(s.id)
+              return (
+                <button
+                  key={s.id}
+                  className={'row session ' + (s.id === c?.id ? 'selected' : '')}
+                  title={s.title}
+                  onClick={() => switchTo(s)}
+                >
+                  {x && active(x) ? (
+                    <i className={'dot ' + (x.approvals.length ? 'ask' : '')} />
+                  ) : (
+                    <MessageSquare />
+                  )}
+                  <span className="truncate">{s.title}</span>
+                  <small>
+                    {x?.approvals.length ? 'Ask' : x?.status === 'failed' ? 'Error' : age(s.time)}
+                  </small>
+                </button>
+              )
+            })}
+            {limit < list.length && <button onClick={() => setLimit(limit + 60)}>Show more</button>}
+          </nav>
+          <footer>
+            <button className="row" onClick={() => toggle('Settings')}>
+              <Settings2 />
+              Settings<kbd>Ctrl ,</kbd>
+            </button>
+            <button className="row connected" onClick={() => toggle('Claude Code')}>
+              <i className={'dot ' + (!info?.version ? 'ask' : '')} />
+              Claude Code<small>{info?.version || 'Check'}</small>
+            </button>
+          </footer>
+        </aside>
+      )}
+      <main>
+        <header className="bar">
+          {!sidebar && (
+            <button className="icon" title="Show sidebar" onClick={() => side(true)}>
+              <PanelLeft />
+            </button>
+          )}
+          <button onClick={() => toggle('Projects')}>
+            <Folder />
+            {cwd ? basename(cwd) : 'Workspace'}
+            <ChevronDown />
+          </button>
+          <span>/</span>
+          <b className="truncate">{sessionName}</b>
+          {c?.saved && (
+            <button
+              disabled={!!busy}
+              title="Rename session"
+              className="icon"
+              onClick={() => toggle('Rename session')}
+            >
+              <Pencil />
+            </button>
+          )}
+          <div className="spacer" />
+          {cwd && (
+            <>
+              <button
+                disabled={!!busy || consoles.includes(cwd)}
+                title="Open native Claude Code"
+                className="icon"
+                onClick={terminal}
+              >
+                <SquareTerminal />
+              </button>
+              <button
+                className={'changes ' + (changes ? 'selected' : '')}
+                title="View changes"
+                onClick={() => {
+                  show(!changes)
+                  refresh()
+                }}
+              >
+                <GitCompare />
+                Changes{git && git.changes.length > 0 && <em>{git.changes.length}</em>}
+              </button>
+            </>
+          )}
+        </header>
+        <div className="body">
+          <div className={'conversation ' + (fresh || !cwd ? 'welcome' : '')}>
+            {!cwd ? (
+              <div className="center onboard">
+                <Hero />
+                <h1>Open a project</h1>
+                <p>Choose a local folder to work with Claude Code.</p>
+                <button className="primary" onClick={() => project()}>
+                  <FolderPlus />
+                  Open folder
+                </button>
+                {!!recent.length && (
+                  <section>
+                    <div className="caption">Recent in Claude Code</div>
+                    {recent.slice(0, 4).map((path) => (
+                      <button key={path} className="row" onClick={() => project(path)}>
+                        <Folder />
+                        <span>{basename(path)}</span>
+                        <small className="truncate">{path}</small>
+                        <ArrowUpRight />
+                      </button>
+                    ))}
+                  </section>
+                )}
+              </div>
+            ) : c && fresh ? (
+              <div className="center">
+                <Hero />
+                <h1>What are we building?</h1>
+                {composer}
+                <div className="suggestions">
+                  {suggestions.map(([Icon, label, value]) => (
+                    <button key={label} onClick={() => draft(value)}>
+                      <Icon />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              c && (
+                <>
+                  <div
+                    className="messages"
+                    ref={scroll}
+                    onScroll={(e) => {
+                      const s = e.currentTarget
+                      follow.current = s.scrollHeight - s.scrollTop - s.clientHeight < 72
+                    }}
+                  >
+                    <div className="inner">
+                      {c.more && (
+                        <button disabled={c.loading} onClick={() => read(c, true)}>
+                          <History />
+                          Load earlier messages
+                        </button>
+                      )}
+                      {c.loading && <small>Loading history…</small>}
+                      <Messages rows={c.entries} cwd={cwd} />
+                      {c.partial && <div className="partial">{c.partial}</div>}
+                      {active(c) && (
+                        <div className="working">
+                          <LoaderCircle className="spin" />
+                          {c.approvals.length
+                            ? 'Waiting for your response'
+                            : c.status === 'stopping'
+                              ? 'Stopping…'
+                              : 'Claude Code is running'}
+                        </div>
+                      )}
+                      {u && (
+                        <div className="usage">
+                          {[
+                            c.status === 'done' ? 'Complete' : c.status === 'failed' ? 'Failed' : 'Stopped',
+                            u.duration != null && (u.duration / 1000).toFixed(1) + ' s',
+                            u.input != null && u.input.toLocaleString() + ' input',
+                            u.output != null && u.output.toLocaleString() + ' output',
+                            u.cost != null && '$' + u.cost.toFixed(4) + ' CLI estimate',
+                          ]
+                            .filter(Boolean)
+                            .join('   ·   ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="dock">
+                    {c.approvals[0] && (
+                      <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />
+                    )}
+                    {composer}
+                  </div>
+                </>
+              )
+            )}
+            {consoles.includes(cwd) && (
+              <small className="busy">Close the native console to continue here.</small>
+            )}
+            {busy && busy !== c && (
+              <button className="busy" onClick={() => select(busy)}>
+                View running turn in this project <ArrowUpRight />
+              </button>
+            )}
+          </div>
+          {changes && cwd && (
+            <section className="review">
+              <header>
+                Changes
+                <button className="icon" onClick={refresh}>
+                  <RefreshCw />
+                </button>
+                <button className="icon" onClick={() => show(false)}>
+                  <X />
+                </button>
+              </header>
+              <div className="paths">
+                {!git?.changes.length && (
+                  <p>{git?.note || (git ? 'Working tree clean' : 'Reading changes…')}</p>
+                )}
+                {git?.changes.map((a) => (
+                  <button
+                    key={a.path}
+                    title={a.path}
+                    className={'row ' + (a.path === file ? 'selected' : '')}
+                    onClick={() => setFile(a.path)}
+                  >
+                    <FileCode2 />
+                    <span className="truncate">{a.path}</span>
+                    <b>{a.status}</b>
+                  </button>
+                ))}
+              </div>
+              {file && (
+                <>
+                  <header>
+                    <span className="truncate">{basename(file)}</span>
+                    <button className="icon" title="Open in editor" onClick={() => api.edit(cwd, file)}>
+                      <ArrowUpRight />
+                    </button>
+                  </header>
+                  <pre>
+                    {patch.split('\n').map((l, i) => (
+                      <div
+                        key={i}
+                        className={
+                          l.startsWith('+')
+                            ? 'add'
+                            : l.startsWith('-')
+                              ? 'del'
+                              : l.startsWith('@@')
+                                ? 'hunk'
+                                : ''
+                        }
+                      >
+                        {l || ' '}
+                      </div>
+                    ))}
+                  </pre>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+        <footer className="status">
+          {git?.branch && (
+            <button onClick={() => show(!changes)}>
+              <GitBranch />
+              {git.branch}
+            </button>
+          )}
+          {cwd && (
+            <button title={cwd} className="truncate" onClick={() => toggle('Projects')}>
+              <Folder />
+              {basename(cwd)}
+            </button>
+          )}
+          <div className="spacer" />
+          {u?.context != null && (
+            <span>
+              {u.context.toLocaleString()} {u.limit ? ' / ' + u.limit.toLocaleString() : ''} context
+            </span>
+          )}
+          <button onClick={() => toggle('Claude Code')}>
+            <Globe />
+            {info?.gateway || 'CLI configuration'}
+          </button>
+        </footer>
+      </main>
+      {view && (
+        <div
+          className="veil"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setView('')
+          }}
+        >
+          <section role="dialog">
+            <header>
+              {view}
+              <button title="Close" className="icon" onClick={() => setView('')}>
+                <X />
+              </button>
+            </header>
+            {view === 'Image preview' && preview && c && (
+              <>
+                <img className="preview" src={preview.url} alt={preview.name} />
+                <p>{preview.name}</p>
+                <button onClick={() => removePhoto(c, preview)}>
+                  <Trash2 />
+                  Remove image
+                </button>
+              </>
+            )}
+            {view === 'Projects' && projects}
+            {view === 'Rename session' && c && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  const name = new FormData(e.currentTarget).get('title') as string
+                  await api.rename(cwd, c.id, name)
+                  c.title = name
+                  setView('')
+                  refresh()
+                }}
+              >
+                <input name="title" required maxLength={120} autoFocus defaultValue={c.title} />
+                <button className="primary">Save</button>
+              </form>
+            )}
+            {view === 'Permissions' && (
+              <>
+                <p>Applies to your next turn. Existing rules and hooks still apply.</p>
+                {Object.entries(modeNames).map(([k, v], i) => (
+                  <button
+                    key={k}
+                    className="option"
+                    onClick={() => {
+                      setMode(k as Run['mode'])
+                      setView('')
+                    }}
+                  >
+                    <b>
+                      {v}
+                      {mode === k && <Check />}
+                    </b>
+                    <small>
+                      {
+                        [
+                          'Use Claude Code’s standard permission prompts.',
+                          'Explore and plan before making changes.',
+                          'Let Claude Code approve supported file edits automatically.',
+                        ][i]
+                      }
+                    </small>
+                  </button>
+                ))}
+              </>
+            )}
+            {view === 'Model' && (
+              <>
+                <p>
+                  Choose a Claude Code alias or enter a gateway model ID. Availability depends on your
+                  provider.
+                </p>
+                {['', 'sonnet', 'opus', 'haiku'].map((m) => (
+                  <button key={m} className="row" onClick={() => settings(p.theme, m)}>
+                    {m || 'CLI default'}
+                    {p.model === m && <Check />}
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void settings(p.theme, String(new FormData(e.currentTarget).get('model')).trim())
+                  }}
+                >
+                  <input name="model" placeholder="Custom model ID" defaultValue={p.model} />
+                  <button className="primary">Use</button>
+                </form>
+              </>
+            )}
+            {view === 'Commands' && (
+              <>
+                <p>Insert a command, then press Enter to send. Other skills appear after the first turn.</p>
+                <input
+                  autoFocus
+                  placeholder="Filter commands"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+                {[
+                  ...new Set([
+                    'context',
+                    'compact',
+                    ...(c?.info?.commands || []),
+                    ...(c?.info?.skills || []),
+                  ]),
+                ]
+                  .filter((s) => s.toLowerCase().includes(filter.toLowerCase()))
+                  .map((s) => (
+                    <button key={s} className="row" onClick={() => draft('/' + s + ' ')}>
+                      {'/' + s}
+                      {s === 'context'
+                        ? ' · Inspect context'
+                        : s === 'compact'
+                          ? ' · Compact conversation'
+                          : ''}
+                      <CornerDownLeft />
+                    </button>
+                  ))}
+              </>
+            )}
+            {(view === 'Settings' || view === 'Claude Code') && (
+              <>
+                {view === 'Settings' && (
+                  <>
+                    <div className="caption">Appearance</div>
+                    <div className="themes">
+                      {(['dark', 'light', 'system'] as const).map((t) => (
+                        <button
+                          className={p.theme === t ? 'selected' : ''}
+                          key={t}
+                          onClick={() => settings(t, p.model)}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                    <button className="row" onClick={() => toggle('Model')}>
+                      Model · {p.model || 'CLI default'}
+                      <ChevronRight />
+                    </button>
+                  </>
+                )}
+                <div className="caption">Claude Code {info?.version}</div>
+                <p>{info?.error || info?.path}</p>
+                <p>
+                  Gateway environment · {info?.gateway || 'CLI default'}
+                  <br />
+                  Authentication, hooks and provider settings come from Claude Code. Project settings can
+                  override the environment.
+                </p>
+                <button className="row" onClick={() => api.config(cwd, 'user')}>
+                  Open user settings
+                  <ArrowUpRight />
+                </button>
+                {cwd && (
+                  <>
+                    {(['project', 'local', 'mcp', 'instructions'] as const).map((scope, i) => (
+                      <button key={scope} className="row" onClick={() => api.config(cwd, scope)}>
+                        {['Project settings & hooks', 'Local settings', '.mcp.json', 'CLAUDE.md'][i]}
+                        <ArrowUpRight />
+                      </button>
+                    ))}
+                    {c?.info && (
+                      <>
+                        <div className="caption">Last initialization</div>
+                        <p>
+                          {c.info.model} · {c.info.skills.length} skills
+                        </p>
+                        {c.info.mcp.map((m) => (
+                          <p key={m}>{m}</p>
+                        ))}
+                      </>
+                    )}
+                    {c?.saved && (
+                      <p>
+                        Session · {c.id}
+                        <CopyText value={c.id} />
+                      </p>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            {cwd && ['Settings', 'Claude Code', 'Commands'].includes(view) && (
+              <>
+                <p>
+                  Use the native console for interactive commands, sign-in, MCP setup, hooks and skills. Close
+                  it before sending here.
+                </p>
+                <button className="primary" onClick={terminal}>
+                  <Terminal />
+                  Open Claude Code
+                </button>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+      {(err || info?.error) && (
+        <div className="toast">
+          {err || info?.error}
+          <button
+            title="Dismiss"
+            className="icon"
+            onClick={() => {
+              if (err) error('')
+              else void api.info().then(setInfo)
+            }}
+          >
+            {err ? <X /> : <RefreshCw />}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

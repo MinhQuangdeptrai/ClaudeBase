@@ -1,0 +1,398 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
+import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { homedir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
+import { Engine, detect } from './engine'
+import { Images } from './images'
+import * as ws from './workspace'
+import type { API, Prefs } from './api'
+import type { RunEvent } from './shared'
+const home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+const page = join(import.meta.dirname, 'index.html')
+let win: BrowserWindow
+let quitting = false
+let images: Images | undefined
+const prefsFile = join(app.getPath('userData'), 'preferences.json')
+const prefs: Prefs = { roots: [], cwd: '', selected: {}, theme: 'dark', model: '', interrupted: {} }
+try {
+  const p = JSON.parse(readFileSync(prefsFile, 'utf8'))
+  if (
+    Array.isArray(p.roots) &&
+    p.roots.every((x: unknown) => typeof x === 'string') &&
+    p.selected &&
+    p.interrupted &&
+    ['dark', 'light', 'system'].includes(p.theme)
+  )
+    Object.assign(prefs, p)
+} catch {}
+function save() {
+  writeFileSync(prefsFile + '.tmp', JSON.stringify(prefs), 'utf8')
+  renameSync(prefsFile + '.tmp', prefsFile)
+}
+function check(ok: unknown, message = 'Invalid request'): asserts ok {
+  if (!ok) throw Error(message)
+}
+function root(path: string) {
+  check(prefs.roots.includes(path), 'Open this project first.')
+  check(realpathSync(path) === path && statSync(path).isDirectory(), 'Folder changed. Open it again.')
+  return path
+}
+function text(value: string, max = 512) {
+  check(typeof value === 'string' && value.length <= max && !value.includes('\0'))
+  return value
+}
+function uuid(id: string) {
+  check(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(text(id)))
+  return id
+}
+function model(name: string) {
+  check(/^[\w.:/\[\]-]{0,180}$/.test(text(name)) && !name.startsWith('-'), 'Invalid model ID.')
+  return name
+}
+const busy = new Map<string, string>()
+const terminals = new Set<string>()
+const starting = new Set<string>()
+const cancelled = new Set<string>()
+async function session(cwd: string, id: string) {
+  const native = await getSessionInfo(id, { dir: cwd })
+  check(!native?.cwd || relative(cwd, native.cwd) === '', 'This session belongs to a different folder.')
+  return native
+}
+async function available(cwd: string, id: string) {
+  check(
+    !busy.has(cwd) && !terminals.has(cwd) && ![...busy.values()].includes(id),
+    'A turn or console is active here. Stop it or switch projects.',
+  )
+  if (!id) return
+  const dir = join(home, 'sessions')
+  for (const file of await readdir(dir).catch(() => [] as string[])) {
+    if (!/^\d+\.json$/.test(file)) continue
+    let alive = false
+    try {
+      const info = JSON.parse(await readFile(join(dir, file), 'utf8'))
+      if (info.sessionId === id && Number.isInteger(info.pid) && info.pid > 0) {
+        process.kill(info.pid, 0)
+        alive = true
+      }
+    } catch {}
+    check(!alive, 'This session is open in another Claude process. Close it first.')
+  }
+}
+function event(e: RunEvent) {
+  if (e.type === 'end') {
+    for (const [cwd, id] of busy)
+      if (id === e.id) {
+        busy.delete(cwd)
+        delete prefs.interrupted[cwd]
+        try {
+          save()
+        } catch {}
+      }
+  }
+  if (!win.isDestroyed()) win.webContents.send('event', e)
+}
+const engine = new Engine(event)
+function editor(file: string) {
+  const paths = [
+    join(process.env.LOCALAPPDATA!, 'Programs', 'Microsoft VS Code', 'Code.exe'),
+    join(process.env.ProgramFiles!, 'Microsoft VS Code', 'Code.exe'),
+    join(process.env.SystemRoot!, 'System32', 'notepad.exe'),
+  ]
+  const exe = paths.find((x) => existsSync(x))
+  check(exe, 'No editor found.')
+  return launch(exe, [file], homedir())
+}
+function launch(exe: string, args: string[], cwd: string, done?: () => void) {
+  return new Promise<void>((accept, reject) => {
+    const child = spawn(exe, args, {
+      cwd,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: !!done,
+      shell: false,
+    })
+    child.once('spawn', () => {
+      child.unref()
+      if (!done) accept()
+    })
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      done?.()
+      if (code === 125) reject(Error('Windows could not start Claude Code. Check your CLI installation.'))
+      else accept()
+    })
+  })
+}
+function theme() {
+  nativeTheme.themeSource = prefs.theme
+  const dark = nativeTheme.shouldUseDarkColors
+  win?.setTitleBarOverlay({
+    color: dark ? '#18191c' : '#fafafa',
+    symbolColor: dark ? '#eeeef0' : '#202024',
+    height: 46,
+  })
+}
+const api: Omit<API, 'onEvent'> = {
+  async prefs() {
+    return prefs
+  },
+  async info() {
+    let gateway = ''
+    try {
+      gateway = new URL(process.env.ANTHROPIC_BASE_URL || '').hostname
+    } catch {}
+    return { ...(await detect()), gateway }
+  },
+  async discover() {
+    const items = await listSessions({ limit: 80, includeProgrammatic: true })
+    return [
+      ...new Set(
+        items
+          .map((s) => s.cwd)
+          .filter(
+            (x): x is string => !!x && /^[a-z]:[\\/]/i.test(x) && !prefs.roots.includes(x) && existsSync(x),
+          ),
+      ),
+    ].slice(0, 6)
+  },
+  async project(path) {
+    if (!path) {
+      const d = await dialog.showOpenDialog(win, {
+        properties: ['openDirectory'],
+        title: 'Open a trusted project',
+      })
+      if (d.canceled) return prefs
+      path = d.filePaths[0]
+    }
+    check(/^[a-z]:[\\/]/i.test(text(path, 32768)), 'Select a local Windows folder.')
+    const cwd = realpathSync(path)
+    check(statSync(cwd).isDirectory(), 'Choose a folder.')
+    if (!prefs.roots.includes(cwd)) {
+      const answer = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'Project trust',
+        message: 'Trust this project?',
+        detail:
+          cwd +
+          '\n\nClaude Code can load project instructions, hooks, skills and MCP servers. These can run code and access your environment. Only continue if you trust this folder.',
+        buttons: ['Cancel', 'Trust and open'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (answer.response !== 1) return prefs
+    }
+    prefs.roots = [cwd, ...prefs.roots.filter((p) => p !== cwd)]
+    prefs.cwd = cwd
+    save()
+    return prefs
+  },
+  async forget(path) {
+    check(!busy.has(path) && !terminals.has(path), 'Close the active turn or console first.')
+    prefs.roots = prefs.roots.filter((x) => x !== path)
+    delete prefs.selected[path]
+    delete prefs.interrupted[path]
+    if (prefs.cwd === path) prefs.cwd = prefs.roots[0] || ''
+    save()
+    return prefs
+  },
+  async select(path, id) {
+    prefs.selected[root(path)] = id ? uuid(id) : ''
+    save()
+  },
+  async settings(t, m) {
+    check(['dark', 'light', 'system'].includes(t))
+    prefs.model = model(m)
+    prefs.theme = t
+    theme()
+    save()
+  },
+  sessions: (cwd, q) => ws.sessions(root(cwd), text(q)),
+  history: (cwd, id, n) => {
+    check(Number.isSafeInteger(n) && n >= 0)
+    return ws.history(root(cwd), uuid(id), n)
+  },
+  async rename(cwd, id, title) {
+    await available(root(cwd), uuid(id))
+    check(text(title, 120).trim() && !/[\r\n]/.test(title))
+    check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
+    busy.set(cwd, id)
+    try {
+      await ws.rename(cwd, id, title.trim())
+    } finally {
+      busy.delete(cwd)
+    }
+  },
+  git: (cwd) => ws.git(root(cwd)),
+  diff: (cwd, file) => ws.diff(root(cwd), text(file, 32768)),
+  async edit(cwd, file) {
+    await editor(await ws.resolveFile(root(cwd), text(file, 32768)))
+  },
+  async config(cwd, scope) {
+    const file = {
+      user: 'settings.json',
+      local: '.claude/settings.local.json',
+      project: '.claude/settings.json',
+      instructions: 'CLAUDE.md',
+      mcp: '.mcp.json',
+    }[scope]
+    check(typeof file === 'string')
+    const dir = scope === 'user' ? home : root(cwd)
+    check(
+      existsSync(join(dir, file)),
+      file + ' does not exist. Use native Claude Code to configure this feature.',
+    )
+    await editor(await ws.resolveFile(dir, file))
+  },
+  async attach(cwd) {
+    const d = await dialog.showOpenDialog(win, {
+      defaultPath: root(cwd),
+      properties: ['openFile', 'multiSelections'],
+      title: 'Reference files in this project',
+    })
+    return Promise.all(d.filePaths.slice(0, 12).map(async (f) => relative(cwd, await ws.resolveFile(cwd, f))))
+  },
+  async console(cwd, id) {
+    const d = await detect()
+    check(d.path && !d.error, d.error || 'Claude Code is missing.')
+    await available(root(cwd), id ? uuid(id) : '')
+    if (id) check(await session(cwd, id), 'Native session missing.')
+    check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
+    terminals.add(cwd)
+    const helper = join(
+      app.isPackaged ? process.resourcesPath : join(import.meta.dirname, '..'),
+      'native',
+      'supervisor.exe',
+    )
+    try {
+      await launch(helper, ['--console', d.path, ...(id ? ['--resume', id] : [])], cwd, () =>
+        terminals.delete(cwd),
+      )
+    } catch (err) {
+      terminals.delete(cwd)
+      throw err
+    }
+  },
+  async image(owner, data) {
+    check(images, 'Secure temporary storage unavailable.')
+    return images.put(uuid(owner), data)
+  },
+  async removeImage(owner, id) {
+    images?.remove(uuid(owner), uuid(id))
+  },
+  async run(r) {
+    const { cwd, id, mode, prompt, resume } = r
+    check(
+      !quitting &&
+        ['manual', 'plan', 'acceptEdits'].includes(mode) &&
+        typeof resume === 'boolean' &&
+        (text(prompt, 200000).trim() || r.imageIds?.length),
+    )
+    model(r.model)
+    check(!starting.has(uuid(id)), 'Session busy.')
+    starting.add(id)
+    let reserved = false
+    try {
+      await available(root(cwd), id)
+      check(!busy.has(cwd) && !terminals.has(cwd) && ![...busy.values()].includes(id), 'Project busy.')
+      busy.set(cwd, id)
+      reserved = true
+      const native = await session(cwd, id)
+      if (cancelled.has(id)) {
+        event({ type: 'end', status: 'stopped', id })
+        return
+      }
+      check(!resume || native, 'Native transcript missing. Refresh sessions or start a new one.')
+      prefs.selected[cwd] = id
+      prefs.interrupted[cwd] = id
+      save()
+      const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
+      check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
+      await engine.run({ cwd, id, mode, prompt, resume: !!native, model: r.model, images: blocks })
+    } catch (err) {
+      if (reserved && busy.get(cwd) === id) {
+        busy.delete(cwd)
+        delete prefs.interrupted[cwd]
+        save()
+      }
+      throw err
+    } finally {
+      starting.delete(id)
+      cancelled.delete(id)
+    }
+  },
+  async stop(id) {
+    if (starting.has(id)) cancelled.add(id)
+    engine.stop(uuid(id))
+  },
+  async approve(id, key, allow, answers) {
+    check(
+      typeof allow === 'boolean' &&
+        (!answers || Object.values(answers).every((x) => typeof x === 'string' && x.length < 20000)),
+    )
+    engine.approve(uuid(id), text(key), allow, answers)
+  },
+}
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => {
+    if (win?.isMinimized()) win.restore()
+    win?.focus()
+  })
+  app.whenReady().then(() => {
+    app.setAppUserModelId('ClaudeBase.Desktop')
+    Menu.setApplicationMenu(null)
+    try {
+      images = new Images(join(app.getPath('userData'), 'temporary-images'))
+    } catch {}
+    win = new BrowserWindow({
+      width: 1310,
+      height: 860,
+      minWidth: 800,
+      minHeight: 580,
+      backgroundColor: '#18191c',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: true,
+      icon: join(import.meta.dirname, 'icon.ico'),
+      webPreferences: {
+        preload: join(import.meta.dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webviewTag: false,
+        devTools: !app.isPackaged,
+      },
+    })
+    theme()
+    nativeTheme.on('updated', theme)
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (e) => e.preventDefault())
+    win.webContents.session.setPermissionRequestHandler((_w, _p, cb) => cb(false))
+    win.webContents.on('render-process-gone', () => app.quit())
+    for (const [k, fn] of Object.entries(api))
+      ipcMain.handle(k, async (e, ...args) => {
+        check(
+          e.sender === win.webContents &&
+            e.senderFrame === win.webContents.mainFrame &&
+            e.senderFrame?.url === pathToFileURL(page).href,
+        )
+        return Reflect.apply(fn, null, args)
+      })
+    win.loadFile(page)
+  })
+  app.on('before-quit', (e) => {
+    if (quitting) return
+    e.preventDefault()
+    quitting = true
+    engine.shutdown().finally(() => {
+      try {
+        images?.cleanup()
+      } finally {
+        app.exit()
+      }
+    })
+  })
+}

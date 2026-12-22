@@ -91,6 +91,16 @@ internal static class Supervisor {
 
     private static int Main(string[] args) {
         try {
+            // An explicitly opened interactive CLI owns its Windows console. Do not
+            // inherit Electron's redirected stdin or put this independent window in the job.
+            if (args[0] == "--console") {
+                var si = new Startup { size = Marshal.SizeOf(typeof(Startup)) };
+                Child console;
+                if (!CreateProcess(args[1], Arguments(args), IntPtr.Zero, IntPtr.Zero, false,
+                        0x00000010, IntPtr.Zero, null, ref si, out console)) throw new Win32Exception();
+                WaitForMultipleObjects(1, new[] { console.process }, true, UInt32.MaxValue);
+                return 0;
+            }
             using (var parent = Process.GetProcessById(Int32.Parse(args[0]))) {
                 Contain();
                 if (parent.HasExited) return 1;

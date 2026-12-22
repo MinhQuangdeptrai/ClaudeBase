@@ -59,11 +59,7 @@ export function entries(message: {
       entry = { kind: role, text: display(block.text) }
     } else if (block.type === 'image' || block.type === 'document') {
       entry = { kind: role, text: block.type === 'image' ? '[Attached image]' : '[Attached document]' }
-    } else if (
-      block.type === 'tool_use' &&
-      typeof block.name === 'string' &&
-      typeof block.id === 'string'
-    ) {
+    } else if (block.type === 'tool_use' && typeof block.name === 'string' && typeof block.id === 'string') {
       entry = {
         kind: 'tool',
         tool: display(block.name, 256),

@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-if (process.platform === 'win32') {
+if (
+  process.platform === 'win32' &&
+  (!existsSync('native/supervisor.exe') ||
+    statSync('native/supervisor.exe').mtimeMs < statSync('src/supervisor.cs').mtimeMs)
+) {
   mkdirSync('native', { recursive: true })
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
   const result = spawnSync(
