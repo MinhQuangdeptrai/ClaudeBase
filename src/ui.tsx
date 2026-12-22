@@ -1252,7 +1252,7 @@ function App() {
                     turn={c?.review}
                     git={git}
                     rev={rev}
-                    request={panels.active?.kind === 'Review' ? panels.active.request : undefined}
+                    request={panels.tabs.find((t) => t.kind === 'Review' && t.cwd === cwd)?.request}
                     refresh={refresh}
                     ask={() => {
                       draft('Review the current Git changes for bugs, regressions and missing tests.')

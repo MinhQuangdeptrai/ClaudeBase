@@ -386,6 +386,7 @@ export function Panel({
 }) {
   const { active, wide } = p
   const [resizing, resize] = useState(false)
+  const down = useRef<{ x: number; from: string; pointer: number }>(undefined)
   const [closing, confirm] = useState<Tab>()
   const el = useRef<HTMLDivElement>(null)
   const confirmClose = (t: Tab) => {
@@ -430,19 +431,8 @@ export function Panel({
               return (
                 <div
                   className={'paneltab ' + (active === t ? 'selected' : '')}
-                  draggable
                   key={t.id}
-                  onDragStart={(e) => e.dataTransfer.setData('application/x-claudebase-tab', t.id)}
-                  onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('application/x-claudebase-tab')) e.preventDefault()
-                  }}
-                  onDrop={(e) => {
-                    if (e.dataTransfer.types.includes('application/x-claudebase-tab')) {
-                      e.stopPropagation()
-                      e.preventDefault()
-                      p.move(e.dataTransfer.getData('application/x-claudebase-tab'), t.id)
-                    }
-                  }}
+                  data-tab={t.id}
                   onAuxClick={(e) => {
                     if (e.button === 1) {
                       e.preventDefault()
@@ -455,6 +445,23 @@ export function Panel({
                     aria-selected={active === t}
                     key={t.id}
                     title={t.kind}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return
+                      down.current = { x: e.clientX, from: t.id, pointer: e.pointerId }
+                      e.currentTarget.setPointerCapture(e.pointerId)
+                    }}
+                    onPointerCancel={() => {
+                      down.current = undefined
+                    }}
+                    onPointerUp={(e) => {
+                      const start = down.current
+                      down.current = undefined
+                      if (!start || e.pointerId !== start.pointer || Math.abs(e.clientX - start.x) < 5) return
+                      const target = document
+                        .elementFromPoint(e.clientX, e.clientY)
+                        ?.closest<HTMLElement>('[data-tab]')
+                      if (target?.dataset.tab) p.move(start.from, target.dataset.tab)
+                    }}
                     onClick={() => p.choose(t.id)}
                   >
                     <Icon />

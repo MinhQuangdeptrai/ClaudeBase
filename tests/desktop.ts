@@ -457,7 +457,18 @@ try {
   const b = w.getByRole('tab', { name: 'Files', exact: true })
   const beforeMove = await w.getByRole('tab').allTextContents()
   await a.dragTo(b)
-  assert.notDeepEqual(await w.getByRole('tab').allTextContents(), beforeMove)
+  await w.waitForFunction(
+    (first) => document.querySelector('[role=tab]')?.textContent !== first,
+    beforeMove[0],
+    { timeout: 2000 },
+  )
+  assert.deepEqual((await w.getByRole('tab').allTextContents()).slice(0, 2), ['Files', 'Review'])
+  await a.dragTo(b)
+  await w.waitForFunction(
+    (first) => document.querySelector('[role=tab]')?.textContent === first,
+    beforeMove[0],
+    { timeout: 2000 },
+  )
   await w.locator('.panelbar button[title=Terminal]').click()
   await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor()
   await w.getByTitle('Close Terminal', { exact: true }).click()
