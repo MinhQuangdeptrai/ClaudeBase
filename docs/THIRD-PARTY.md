@@ -1,4 +1,4 @@
-# Thành phần và giấy phép của ClaudeBase 1.3
+# Thành phần và giấy phép của ClaudeBase 1.4
 
 Danh mục nguồn lấy từ package-lock.json và các tệp giấy phép đã cài. Bản Windows có THIRD-PARTY.txt, LICENSE và LICENSES.chromium.html. Danh mục tự động bao gồm cả thư viện phục vụ phát triển. Bản tổng hợp này không thay thế các điều khoản gốc.
 
@@ -8,6 +8,7 @@ Danh mục nguồn lấy từ package-lock.json và các tệp giấy phép đã
 | Claude Agent SDK | 0.3.355 | Gói chỉ đến README và [điều khoản Anthropic](https://www.anthropic.com/legal/commercial-terms). Claude Code được cài riêng |
 | React và React DOM | 19.3.1 | MIT |
 | react-markdown, remark-gfm | 10.1.0, 4.0.1 | MIT |
+| remark-math, KaTeX | 6.0.0, 0.19.1 | MIT. Dùng MathML của Chromium, không tải phông bên ngoài |
 | highlight.js, diff | 11.13.0, 9.0.0 | BSD-3-Clause |
 | Lucide React | 1.95.0 | ISC và ghi chú biểu tượng gốc trong LICENSE |
 | Inter qua Fontsource | 5.3.2 | SIL OFL 1.1 |

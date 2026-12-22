@@ -11,6 +11,8 @@
 
 8. [x] Version 1.2. Separate Effort from the external Clawd renderer, place Clawd above the composer, and verify browser failures, retry and navigation in the packaged UI.
 
+9. [x] Version 1.4. Verify external Claude Pet resolution in the packaged app, keep one composer mascot, add the anchored model and context controls, observe project changes, fold finished traces and attach selection quotes. See [Windows results](RELEASE-1.4.md).
+
 ## Implementation map
 
 The desktop is a thin CLI host. The only operations against Git are local read-only project inspection. There is no custom planner, agent runtime, model API, memory store or prompt for UI labels. The optional image path uses [native message blocks](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).

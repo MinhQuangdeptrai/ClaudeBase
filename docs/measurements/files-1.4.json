@@ -1,0 +1,10 @@
+{
+  "batches": 8,
+  "secondsIdle": 3,
+  "reducedMotion": true,
+  "idle": {
+    "processes": 4,
+    "cpu": 0.015558827305533953,
+    "memory": 451
+  }
+}
