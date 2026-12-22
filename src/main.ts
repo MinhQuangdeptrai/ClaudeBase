@@ -184,8 +184,9 @@ const state = new Map<string, { time: number; status: string; waiting: Set<strin
 const tasks = new Map<string, string>()
 const queued = new Map<string, string>()
 function event(e: RunEvent) {
+  const taskId = tasks.get(e.id)
   if (['init', 'approval', 'resolved', 'waiting', 'end'].includes(e.type)) {
-    trace('session', e.type === 'end' ? e.status : e.type, { sessionId: e.id, taskId: tasks.get(e.id) })
+    trace('session', e.type === 'end' ? e.status : e.type, { sessionId: e.id, taskId })
     if (e.type === 'end') tasks.delete(e.id)
   }
   if (e.type !== 'review') {
@@ -220,6 +221,9 @@ function event(e: RunEvent) {
     for (const [cwd, id] of busy)
       if (id === e.id) {
         busy.delete(cwd)
+        // A pre-launch cancellation owns a reservation but has not written
+        // a recovery marker. Keep the last interrupted turn, even on retry.
+        if (!taskId || prefs.interrupted[cwd] !== id) continue
         delete prefs.interrupted[cwd]
         try {
           save()

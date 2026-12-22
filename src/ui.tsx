@@ -47,7 +47,7 @@ import {
   Gauge,
   Zap,
 } from 'lucide-react'
-import { chat, receive, active, age, basename, type Chat } from './state'
+import { chat, receive, active, age, basename, failStart, type Chat } from './state'
 import { FileMenu } from './Links'
 import { Context } from './Context'
 import { Settings } from './Settings'
@@ -656,8 +656,8 @@ function App() {
       })
     } catch (e) {
       x.entries = x.entries.filter((v) => v !== input)
-      x.status = 'failed'
-      error(clean(e))
+      const dropped = failStart(x, audit)
+      error(clean(e) + (dropped ? ' Queued follow-up cancelled.' : ''))
       if (x.side) x.draft ||= text
       else audit(x.id, 'send failed')
       paint()
@@ -1020,8 +1020,8 @@ function App() {
       x.draft = before
       x.files = files
       x.quote = quote
-      x.status = 'failed'
-      error(clean(e))
+      const dropped = failStart(x, audit)
+      error(clean(e) + (dropped ? ' Queued follow-up cancelled.' : ''))
       paint()
     }
   }

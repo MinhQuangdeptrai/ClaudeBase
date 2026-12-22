@@ -71,6 +71,15 @@ export function chat(cwd: string, s?: Session): Chat {
   }
 }
 export const active = (c: Chat) => c.status === 'running' || c.status === 'stopping'
+// A rejected run IPC has no end event. A queued follow-up belongs only to
+// that attempt and must never be picked up on a later successful turn.
+export function failStart(c: Chat, audit: (id: string, action: string) => void) {
+  c.status = 'failed'
+  if (!c.queued) return false
+  c.queued = undefined
+  audit(c.id, 'queue cancelled')
+  return true
+}
 export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
   c.lastEvent = Date.now()

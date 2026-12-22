@@ -1,9 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chat, receive } from '../src/state'
+import { chat, receive, failStart } from '../src/state'
 import { newer } from '../src/maintenance'
 import { references } from '../src/Navigator'
 import type { Entry } from '../src/shared'
+
+test('startup rejection drops only the affected follow-up, once, before a retry', () => {
+  const target = chat('workspace')
+  const other = chat('workspace')
+  const events: string[][] = []
+  const audit = (...args: string[]) => events.push(args)
+  target.status = 'running'
+  target.queued = 'only if first attempt succeeds'
+  other.queued = 'independent'
+  assert.equal(failStart(target, audit), true)
+  assert.equal(target.status, 'failed')
+  assert.equal(failStart(target, audit), false)
+  assert.deepEqual(events, [[target.id, 'queue cancelled']])
+  target.status = 'running'
+  receive(target, { type: 'end', id: target.id, status: 'done' })
+  assert.equal(target.queued, undefined)
+  assert.equal(other.queued, 'independent')
+})
 
 test('completed blocks stay private until end while permission events remain live', () => {
   const x = chat('workspace')
