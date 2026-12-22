@@ -354,7 +354,11 @@ export class Engine {
               if (m.session_id !== r.id)
                 throw Error('Claude Code opened a different session. Refresh the session list.')
               const terminal = new Set(m.terminal_slash_commands)
-              if (r.ultracode !== undefined && (await metadata)?.settings_applied) ultra = r.ultracode
+              if (r.ultracode !== undefined && (await metadata)?.settings_applied) {
+                ultra = r.ultracode && !!m.tools?.includes('Workflow')
+              }
+              if (r.ultracode && !ultra)
+                notice('Ultracode could not be verified. Check Workflow availability in Claude Code.')
               rememberCatalog(r.cwd, {
                 terminal: m.terminal_slash_commands ?? [],
                 model: m.model,
@@ -479,7 +483,7 @@ export class Engine {
             }
           }
         } else if (m.type === 'assistant' || m.type === 'user') {
-          if (m.type === 'assistant' && m.context_usage) {
+          if (m.type === 'assistant' && !m.parent_tool_use_id && m.context_usage) {
             usage.context = m.context_usage.total_tokens
             usage.limit = m.context_usage.raw_max_tokens
           }
@@ -526,7 +530,7 @@ export class Engine {
             }
           } else {
             if (!hasText && m.result)
-              send({ type: 'entry', entry: { kind: 'assistant', text: redact(m.result).slice(0, 96000) } })
+              send({ type: 'entry', entry: { kind: 'assistant', text: redact(m.result), ultra } })
             end = { type: 'end', status: 'done', usage }
           }
         }

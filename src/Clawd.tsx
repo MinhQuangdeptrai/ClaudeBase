@@ -182,7 +182,13 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
           if (n < end) n++
           else if (name === 'laptop' && phase === 'working') n = clip.start
           else {
-            play(phase === 'working' ? 'laptop' : 'stand')
+            play(
+              name === 'laptopOut' && phase === 'done'
+                ? choose(cheer)
+                : phase === 'working'
+                  ? 'laptop'
+                  : 'stand',
+            )
             return
           }
           step()
@@ -200,7 +206,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
             ? 'wave'
             : previous === 'working' || previous === 'waiting'
               ? phase === 'done'
-                ? choose(cheer)
+                ? 'laptopOut'
                 : phase === 'failed'
                   ? 'disappointed'
                   : 'stand'

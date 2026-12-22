@@ -125,7 +125,7 @@ export function addUsage(prev: Usage | undefined, next: Usage) {
   for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const) {
     const value = next[key]
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
-      result[key] = (prev?.[key] ?? 0) + value
+      result[key] = key === 'cost' ? value : (prev?.[key] ?? 0) + value
   }
   return result
 }

@@ -51,7 +51,7 @@ export function usageDetail(total?: Usage) {
           (total?.[k]?.toLocaleString() ?? 'Unavailable'),
       )
       .join('\n') +
-    '\nCLI cost since opening · ' +
+    '\nLast CLI cost report · ' +
     (total?.cost != null ? '$' + total.cost.toFixed(5) : 'Unavailable')
   )
 }
