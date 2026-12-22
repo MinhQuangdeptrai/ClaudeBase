@@ -2,7 +2,7 @@ import { _electron as electron } from 'playwright-core'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { records } from '../src/telemetry.ts'
@@ -38,6 +38,7 @@ await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port + '/'
 let app
 try {
+  assert((await stat(resolve(exe))).isFile(), 'Expected a packaged executable')
   app = await electron.launch({
     executablePath: resolve(exe),
     args: ['--user-data-dir=' + user],

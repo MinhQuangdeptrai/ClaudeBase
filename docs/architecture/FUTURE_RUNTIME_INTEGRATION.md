@@ -1,0 +1,5 @@
+# Runtime boundary
+
+PASS design review. Claude Code remains the only runtime. src/catalog.ts discovers model and effort metadata. src/main.ts owns reservations, IPC and session persistence. src/engine.ts translates SDK events to RunEvent in src/shared.ts. src/terminal.ts owns ConPTY. Browser access is a revocable foreground grant. Manager and Side Chat always use native default permissions. Keep runtime policy checks in the host.
+
+Before adding another runtime, require documented executable discovery, capability reporting, provider and session identity, permission semantics, resume, stream termination, cancellation and Windows child cleanup. Namespace IDs before combining histories. Require a distinct approval mapping and redact at source. Do not translate Full access implicitly. Browser grants must have one owner, a guest-only target and an expiry. Reject unsupported actions and keep terminal ownership explicit. Test stale recovery, rejected prompts and parallel readers independently per runtime. No AGY, Codex runtime, adapter package or additional inference was added.
