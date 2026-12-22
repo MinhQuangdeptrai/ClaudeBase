@@ -126,6 +126,12 @@ function gitBinary() {
   throw Object.assign(new Error('Git is unavailable.'), { code: 'ENOENT' })
 }
 export async function runGit(cwd: string, ...args: string[]) {
+  return executeGit(cwd, args, 'utf8')
+}
+export async function gitBlob(cwd: string, spec: string) {
+  return Buffer.from(await executeGit(cwd, ['cat-file', 'blob', spec], 'latin1'), 'latin1')
+}
+async function executeGit(cwd: string, args: string[], encoding: BufferEncoding) {
   // Keep process cwd independent of the project so Windows cannot select a
   // git.exe dropped into the open folder. Pathspecs must remain literal.
   const env: NodeJS.ProcessEnv = {
@@ -159,7 +165,7 @@ export async function runGit(cwd: string, ...args: string[]) {
     ],
     {
       windowsHide: true,
-      encoding: 'utf8',
+      encoding,
       maxBuffer: 4 * 1024 * 1024,
       timeout: 15000,
       env,
@@ -232,6 +238,11 @@ export async function diff(cwd: string, path: string, base?: string, old?: strin
   const full = projectPath(cwd, path)
   const local = inside(cwd, full).split(sep).join('/')
   if (
+    [local, old || ''].some((p) =>
+      /(?:^|\/)(?:\.claude|\.ssh|\.aws|\.git|\.mcp\.json|\.env(?:\..*)?|\.npmrc|\.netrc|\.git-credentials|\.?credentials(?:\..*)?|.*\.(?:pfx|p12|pem|key))(?:$|\/)/i.test(
+        p,
+      ),
+    ) ||
     /^(?:\.env(?:\..+)?|\.npmrc|\.netrc|\.git-credentials|\.?credentials(?:\.json)?|id_(?:rsa|ed25519)|.*\.(?:pfx|p12|pem|key))$/i.test(
       basename(local),
     )
@@ -256,6 +267,23 @@ export async function diff(cwd: string, path: string, base?: string, old?: strin
         ...(old ? [old] : []),
       )
       return patch.length > 524288 ? 'Large diff. Review in Git.' : redact(patch)
+    }
+    if (old) {
+      projectPath(cwd, old)
+      const combined = await runGit(
+        cwd,
+        'diff',
+        '--relative',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        '-M',
+        'HEAD',
+        '--',
+        old,
+        local,
+      )
+      return combined.length > 524288 ? 'Large diff. Review in Git.' : redact(combined)
     }
     const change = await runGit(cwd, ...status, '--', local)
     if (!change) return 'No pending change for this file. Refresh Git status.'

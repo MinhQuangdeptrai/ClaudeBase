@@ -3,7 +3,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { isUtf8 } from 'node:buffer'
 import { join } from 'node:path'
 import { structuredPatch, formatPatch } from 'diff'
-import { git, runGit, resolveFile } from './workspace.js'
+import { git, gitBlob, runGit, resolveFile } from './workspace.js'
 import type { Git, Change } from './shared.js'
 import { redact } from './redact.js'
 
@@ -44,11 +44,21 @@ export async function overview(cwd: string) {
   try {
     const commit = await head(cwd)
     const values = stats(
-      await runGit(cwd, ...flags, '--no-renames', '--numstat', '-z', commit || '--cached', '--', '.'),
+      await runGit(cwd, ...flags, '-M', '--numstat', '-z', commit || '--cached', '--', '.'),
     )
+    for (const [path, stat] of values) {
+      if (
+        stat.old &&
+        g.changes.some((c) => c.path === path) &&
+        g.changes.some((c) => c.path === stat.old && c.status === 'D')
+      ) {
+        g.changes = g.changes.filter((c) => c.path !== stat.old)
+        g.changes.find((c) => c.path === path)!.status = 'R'
+      }
+    }
     let count = 0
     for (const change of g.changes) {
-      if (change.status === '??') {
+      if (change.status === '??' || !commit) {
         if (++count > 128) continue
         const bytes = await read(cwd, change.path)
         if (!bytes) continue
@@ -60,7 +70,6 @@ export async function overview(cwd: string) {
         }
       } else Object.assign(change, values.get(change.path) ?? (commit ? { plus: 0, minus: 0 } : {}))
     }
-    if (!commit) g.note = 'No initial commit. Tracked counts reflect staged files.'
   } catch {
     g.note = 'Some line counts unavailable.'
   }
@@ -120,9 +129,8 @@ async function original(cwd: string, commit: string, path: string) {
     const info = await runGit(cwd, 'ls-tree', '-z', commit, '--', path)
     if (!info) return null
     if (!/^100\d+ blob /.test(info)) return
-    const data = await runGit(cwd, 'show', '--no-textconv', commit + ':./' + path)
-    if (data.includes('\uFFFD')) return
-    return Buffer.from(data)
+    const bytes = await gitBlob(cwd, commit + ':./' + path)
+    if (bytes.length <= 1024 * 1024) return bytes
   } catch {
     return
   }
@@ -138,18 +146,25 @@ export async function compare(cwd: string, before: Awaited<ReturnType<typeof sna
       if (name) names.add(name)
   }
   const changes: Change[] = []
-  let skipped = 0,
+  const removed = new Map<string, Buffer>(),
+    added = new Map<string, Buffer>()
+  let held = 0,
+    skipped = 0,
     budget = 1024 * 1024
   for (const path of names) {
-    if (names.size > 256) throw Error()
+    if (names.size > 256 || budget < -12 * 1024 * 1024) throw Error()
     const a = before.files.has(path) ? before.files.get(path) : await original(cwd, before.commit, path)
     const b = after.files.has(path) ? after.files.get(path) : await read(cwd, path)
+    held += (a?.length || 0) + (b?.length || 0)
+    if (held > 24 * 1024 * 1024) throw Error()
     if (a === undefined || b === undefined) {
       skipped++
       continue
     }
     if (a === b || (a?.equals(b ?? Buffer.from([])) && b !== null)) continue
     const status = a === null ? 'A' : b === null ? 'D' : 'M'
+    if (a && !b) removed.set(path, a)
+    if (b && !a) added.set(path, b)
     const from = a === null ? '' : lines(a),
       to = b === null ? '' : lines(b)
     if (from === undefined || to === undefined) {
@@ -179,9 +194,20 @@ export async function compare(cwd: string, before: Awaited<ReturnType<typeof sna
       patch: budget >= 0 ? redact(raw) : 'Diff preview limit reached.',
     })
   }
+  const paired = new Set<string>()
+  for (const [path, bytes] of added) {
+    const matches = [...removed].filter(([, prev]) => prev.equals(bytes))
+    if (matches.length !== 1 || [...added.values()].filter((v) => v.equals(bytes)).length !== 1) continue
+    const old = matches[0][0]
+    paired.add(old)
+    Object.assign(
+      changes.find((c) => c.path === path)!,
+      { old, status: 'R', plus: 0, minus: 0, patch: 'Identical content moved from ' + old + ' to ' + path },
+    )
+  }
   return {
     branch: '',
-    changes,
+    changes: changes.filter((c) => !paired.has(c.path)),
     note: skipped ? skipped + ' private, large or unreadable paths omitted.' : undefined,
   }
 }

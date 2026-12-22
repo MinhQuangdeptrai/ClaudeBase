@@ -98,7 +98,7 @@ export function Review({
             <option key={s}>{s}</option>
           ))}
         </select>
-        {data && <Stats items={data.changes} />}
+        {data && (data.changes.length > 0 || !data.note) && <Stats items={data.changes} />}
         <button title="Refresh" className="icon" onClick={refresh}>
           <RefreshCw />
         </button>
