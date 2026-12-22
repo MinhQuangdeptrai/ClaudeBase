@@ -23,10 +23,12 @@ export type Chat = {
   more?: boolean
   offset: number
   info?: Extract<RunEvent, { type: 'init' }>
-  turn?: { started: number; tool?: { id?:string;at: number; name: string; file: string } }
+  turn?: { started: number; tool?: { id?: string; at: number; name: string; file: string } }
   usage?: Usage
   total?: Usage
   review?: import('./shared').Git
+  agents?: import('./shared').AgentInfo[]
+  beat?: { name: string; failed?: boolean }
   confirmedUltra?: boolean
 }
 export function chat(cwd: string, s?: Session): Chat {
@@ -50,6 +52,9 @@ export const active = (c: Chat) => c.status === 'running' || c.status === 'stopp
 export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
   switch (e.type) {
+    case 'agent':
+      c.agents = [...(c.agents || []).filter((a) => a.id !== e.agent.id), e.agent].sort((a, b) => a.at - b.at)
+      break
     case 'review':
       c.review = e.value
       break
@@ -60,7 +65,10 @@ export function receive(c: Chat, e: RunEvent) {
       if (c.info) c.info.permission = e.value
       break
     case 'entry':
-      if (c.turn && e.entry.kind==='result'&&c.turn.tool?.id===e.entry.toolId)c.turn.tool=undefined
+      if (c.turn && e.entry.kind === 'result' && c.turn.tool && c.turn.tool.id === e.entry.toolId) {
+        c.beat = { name: c.turn.tool.name, failed: e.entry.failed }
+        c.turn.tool = undefined
+      }
       if (c.turn && e.entry.kind === 'tool' && e.entry.tool) {
         let file = ''
         try {
@@ -70,7 +78,7 @@ export function receive(c: Chat, e: RunEvent) {
         } catch {
           /* A truncated tool block has no usable filename. */
         }
-        c.turn.tool = { id:e.entry.toolId,at: Date.now(), name: e.entry.tool, file }
+        c.turn.tool = { id: e.entry.toolId, at: Date.now(), name: e.entry.tool, file }
       }
       if (e.entry.kind === 'assistant' && !e.entry.parent) c.partial = ''
       c.entries.push(e.entry)
@@ -91,9 +99,14 @@ export function receive(c: Chat, e: RunEvent) {
       c.approvals = c.approvals.filter((a) => a.requestId !== e.requestId)
       break
     case 'end':
+      if (c.agents)
+        c.agents = c.agents.map((a) =>
+          ['running', 'pending', 'paused'].includes(a.status) ? { ...a, status: 'No longer reporting' } : a,
+        )
       c.waiting = false
       c.turn = undefined
-      if (c.partial) c.entries.push({ kind: 'assistant', text: c.partial })
+      c.beat = undefined
+      if (c.partial) c.entries.push({ kind: 'assistant', text: c.partial, ultra: c.confirmedUltra })
       c.partial = ''
       c.approvals = []
       c.status = e.status

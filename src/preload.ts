@@ -2,10 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { API } from './api'
 const methods: (keyof API)[] = [
   'prefs',
+  'pet',
+  'diagnostics',
   'fullAccess',
   'catalog',
   'listFiles',
-  'describe','fileAction','external',
+  'describe',
+  'fileAction',
+  'external',
   'previewFile',
   'browserBounds',
   'browser',

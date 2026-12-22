@@ -352,7 +352,11 @@ async function desktop(pass) {
     const team = turn(true)
     while (peak < 2 && now() - st < 5000) await sleep(80)
     d.teamDuring = await metrics()
+    d.agentsActive = await w.locator('.team .agent[data-status=running]').count()
+    await w.screenshot({ path: '.test/team.png' })
     d.team = await team
+    d.agentsDone = await w.locator('.team .agent[data-status=completed]').count()
+    await w.screenshot({ path: '.test/team-end.png' })
     const open = async (name) => {
       await w.getByTitle('Open in panel').click()
       await w.locator('.panelmenu button').filter({ hasText: name }).first().click()

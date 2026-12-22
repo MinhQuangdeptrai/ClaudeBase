@@ -79,7 +79,24 @@ export interface Approval {
   input: Record<string, unknown>
   reason?: string
 }
+export interface AgentInfo {
+  id: string
+  toolId?: string
+  status: string
+  role?: string
+  name?: string
+  description: string
+  prompt?: string
+  at: number
+  model?: string
+  last?: string
+  result?: string
+  tokens?: number
+  calls?: number
+  duration?: number
+}
 export type EventData =
+  | { type: 'agent'; agent: AgentInfo }
   | { type: 'review'; value: Git }
   | { type: 'waiting'; value: boolean }
   | { type: 'permission'; value: string }

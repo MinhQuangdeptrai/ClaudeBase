@@ -1,9 +1,12 @@
 import './supervisor.mjs'
 import { build } from 'esbuild'
-import { mkdir, copyFile, writeFile, readFile } from 'node:fs/promises'
+import { readdir, unlink, mkdir, copyFile, writeFile, readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import pngToIco from 'png-to-ico'
 await mkdir('dist', { recursive: true })
+for (const name of await readdir('dist')) {
+  if (/^(?:buddy-worker|(?:TerminalView|chunk)-[A-Z0-9]{8})\.js$/.test(name)) await unlink('dist/' + name)
+}
 const svg = await readFile('src/mark.svg', 'utf8')
 const icon =
   '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" rx="58" fill="#191a1d"/><g transform="translate(38 44) scale(1.8)">' +
@@ -16,7 +19,6 @@ await copyFile('src/index.html', 'dist/index.html')
 const shared = { bundle: true, outdir: 'dist', logLevel: 'warning', target: 'es2023' }
 const node = { ...shared, platform: 'node', external: ['electron', '@anthropic-ai/claude-agent-sdk'] }
 await Promise.all([
-  build({ ...shared, entryPoints: ['src/buddy-worker.ts'], format: 'esm' }),
   build({
     ...node,
     entryPoints: ['src/main.ts', 'src/review-worker.ts', 'src/history-worker.ts', 'src/terminal.ts'],

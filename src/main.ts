@@ -1,19 +1,19 @@
-import { shell,app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
+import { shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
-import {copyFile, readdir, readFile } from 'node:fs/promises'
+import { copyFile, readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
 import { Engine, detect, inspectModels } from './engine'
 import { Images } from './images'
 import { catalog } from './catalog'
-import {describe, listFiles, previewFile } from './files'
+import { describe, listFiles, previewFile } from './files'
 import { TerminalService } from './terminal'
-import { PreviewBrowser,validate } from './browser'
-import { serveBuddy } from './buddy-source'
+import { PreviewBrowser, validate } from './browser'
+import { pet } from './pet-source'
 import * as review from './observations'
 import * as ws from './workspace'
 import type { API, Prefs } from './api'
@@ -226,6 +226,15 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     grant = { cwd, id }
     return true
   },
+  pet,
+  async diagnostics() {
+    const metrics = app.getAppMetrics()
+    return {
+      processes: metrics.length,
+      cpu: metrics.reduce((a, m) => a + m.cpu.percentCPUUsage, 0),
+      memory: Math.round(metrics.reduce((a, m) => a + m.memory.workingSetSize, 0) / 1024),
+    }
+  },
   async prefs() {
     return prefs
   },
@@ -325,25 +334,32 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
       busy.delete(cwd)
     }
   },
-  describe:(cwd,path)=>describe(root(cwd),text(path,32768)),
-  async external(url){await shell.openExternal(validate(url))},
-  async fileAction(cwd,path,action){
-    const f=await describe(root(cwd),text(path,32768))
-    if(action==='reveal'){
-      if(f.dir){if(await shell.openPath(f.absolute))throw Error('Cannot open folder.')}
-      else shell.showItemInFolder(f.absolute)
+  describe: (cwd, path) => describe(root(cwd), text(path, 32768)),
+  async external(url) {
+    await shell.openExternal(validate(url))
+  },
+  async fileAction(cwd, path, action) {
+    const f = await describe(root(cwd), text(path, 32768))
+    if (action === 'reveal') {
+      if (f.dir) {
+        if (await shell.openPath(f.absolute)) throw Error('Cannot open folder.')
+      } else shell.showItemInFolder(f.absolute)
       return
     }
     check(!f.dir)
-    if(action==='save'){
-      const out=await dialog.showSaveDialog(win,{defaultPath:f.path.split('/').pop(),title:'Save a copy'})
-      if(!out.canceled&&out.filePath)await copyFile(f.absolute,out.filePath,1)
+    if (action === 'save') {
+      const out = await dialog.showSaveDialog(win, {
+        defaultPath: f.path.split('/').pop(),
+        title: 'Save a copy',
+      })
+      if (!out.canceled && out.filePath) await copyFile(f.absolute, out.filePath, 1)
       return
     }
     check(f.external)
-    if(action==='with')return launch(join(process.env.SystemRoot!,'System32','OpenWith.exe'),[f.absolute],homedir())
-    check(action==='default')
-    if(await shell.openPath(f.absolute))throw Error('No associated app.')
+    if (action === 'with')
+      return launch(join(process.env.SystemRoot!, 'System32', 'OpenWith.exe'), [f.absolute], homedir())
+    check(action === 'default')
+    if (await shell.openPath(f.absolute)) throw Error('No associated app.')
   },
   git: (cwd, branch) => review.overview(root(cwd), branch),
   diff: (cwd, file, base, old) => ws.diff(root(cwd), text(file, 32768), base, old),
@@ -482,7 +498,6 @@ else {
     win?.focus()
   })
   app.whenReady().then(() => {
-    serveBuddy()
     app.setAppUserModelId('ClaudeBase.Desktop')
     Menu.setApplicationMenu(null)
     try {

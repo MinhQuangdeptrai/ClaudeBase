@@ -127,10 +127,12 @@ try {
   )
   await w.getByText('Open folder', { exact: true }).first().click()
   await w.locator('textarea').waitFor()
-  const box=await w.locator('.compose').boundingBox()
-  assert(box&&box.height>=88&&box.height<=110)
+  const box = await w.locator('.compose').boundingBox()
+  assert(box && box.height >= 88 && box.height <= 110)
   await w.locator('textarea').fill('line\n'.repeat(9))
-  assert(await w.locator('textarea').evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=136))
+  assert(
+    await w.locator('textarea').evaluate((el) => el.scrollHeight > el.clientHeight && el.clientHeight <= 136),
+  )
   await w.locator('textarea').fill('')
   await w.getByTitle('Permission mode').click()
   await w.getByText('Full access', { exact: true }).click()
@@ -159,8 +161,8 @@ try {
   assert.equal((await w.locator('textarea').inputValue()).trim(), '/compact')
   await w.locator('textarea').fill('')
   const buddy =
-    existsSync('.reference/clawd-buddy/hooks/register.js') && process.env.CLAUDEBASE_NO_BUDDY !== '1'
-  const mascot = w.locator('.compose .clawd img')
+    existsSync('.reference/claude-pet/clawd-pet/hooks/sprites.ts') && process.env.CLAUDEBASE_NO_BUDDY !== '1'
+  const mascot = w.locator('.compose .clawd canvas')
   if (buddy) {
     await mascot.waitFor({ timeout: 4500 })
     const pic = await mascot.boundingBox()
@@ -168,10 +170,10 @@ try {
     assert(
       pic && box && Math.abs(pic.y + pic.height - box.y) <= 1.5 && box.x + box.width - pic.x - pic.width < 20,
     )
-    const frame = await mascot.getAttribute('src')
+    const frame = await mascot.getAttribute('data-clip')
     await mascot.click()
     await w.waitForFunction(
-      (src) => document.querySelector('.clawd img')?.getAttribute('src') !== src,
+      (src) => document.querySelector('.clawd canvas')?.getAttribute('data-clip') !== src,
       frame,
       { timeout: 1000 },
     )
@@ -193,7 +195,7 @@ try {
   await w.getByTitle('Effort and Ultracode').click()
   const slider = w.getByRole('slider', { name: 'Effort level' })
   assert.equal(await slider.getAttribute('max'), '3')
-  assert(await w.getByRole('switch',{name:'Ultracode'}).isDisabled())
+  assert(await w.getByRole('switch', { name: 'Ultracode' }).isDisabled())
   await w.keyboard.press('Escape')
   await w.getByTitle('Model', { exact: true }).click()
   await w.getByPlaceholder('Filter or enter an exact model ID').fill('claude-opus-4-8')
@@ -212,11 +214,11 @@ try {
   assert.equal(await slider.getAttribute('aria-valuetext'), 'xhigh')
   await slider.press('ArrowLeft')
   assert.equal(await w.locator('.effortControl output').textContent(), 'high')
-  assert.equal(await w.locator('.veil').count(),0)
-  await w.getByRole('switch',{name:'Ultracode'}).click()
-  await w.locator('.effortMenu').screenshot({path:'.test/effort.png'})
+  assert.equal(await w.locator('.veil').count(), 0)
+  await w.getByRole('switch', { name: 'Ultracode' }).click()
+  await w.locator('.effortMenu').screenshot({ path: '.test/effort.png' })
   await w.locator('textarea').click()
-  assert.equal(await w.locator('.effortMenu').count(),0)
+  assert.equal(await w.locator('.effortMenu').count(), 0)
   await w.locator('.ultra').waitFor()
   await w.getByTitle('Commands and skills').click()
   await w.getByPlaceholder('Filter commands and skills').fill('context')
@@ -249,17 +251,7 @@ try {
   await w.locator('textarea').fill('first-turn · Hello from 東京')
   await w.locator('textarea').press('Enter')
   await w.getByText('Allow once').waitFor()
-  if (buddy) {
-    await w
-      .locator('.clawd span')
-      .filter({ hasText: /Editing.*hello.txt/ })
-      .waitFor({ timeout: 3000 })
-    await w
-      .locator('.clawd span')
-      .filter({ hasText: /Thinking/ })
-      .waitFor({ timeout: 5000 })
-    await w.waitForTimeout(2200)
-  }
+  if (buddy) assert.notEqual(await mascot.getAttribute('data-clip'), 'laptop')
   await w.screenshot({ path: '.test/approval.png' })
   assert.equal(received, 3)
   await w.locator('.sentPhoto img').nth(2).waitFor()
@@ -268,7 +260,7 @@ try {
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
   if (buddy)
     await w.waitForFunction(
-      () => document.querySelector<HTMLImageElement>('.clawd img')?.naturalWidth === 100,
+      () => document.querySelector<HTMLCanvasElement>('.clawd canvas')?.width === 48,
       undefined,
       { timeout: 3000 },
     )
@@ -402,18 +394,18 @@ try {
     .filter({ hasText: /Claude|trust|theme|welcome/i })
     .waitFor({ timeout: 15000 })
   await w.screenshot({ path: '.test/claude-terminal.png' })
-  await w.getByTitle('Close Claude',{exact:true}).click()
+  await w.getByTitle('Close Claude', { exact: true }).click()
   await w.getByText('Stop terminal', { exact: true }).click()
   await w.getByTitle('Add panel tab').click()
   await w.screenshot({ path: '.test/menu.png' })
   await w.locator('.panelmenu').getByText('Review').click()
   await w.locator('.panelbar button[title=Terminal]').click()
   await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor()
-  await w.getByTitle('Close Terminal',{exact:true}).click()
-  await w.getByText('Keep running',{exact:true}).click()
+  await w.getByTitle('Close Terminal', { exact: true }).click()
+  await w.getByText('Keep running', { exact: true }).click()
   await openTab('Terminal')
-  await w.locator('.xterm-rows').filter({hasText:'123'}).waitFor()
-  await w.getByTitle('Close Terminal',{exact:true}).click()
+  await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor()
+  await w.getByTitle('Close Terminal', { exact: true }).click()
   await w.getByText('Stop terminal', { exact: true }).click()
   await w.getByTitle('Toggle side panel').click()
   console.log('PASS preview, file references, session controls, integrated terminal and tab retention')
@@ -435,7 +427,7 @@ try {
   await w.locator('.sentPhoto img').nth(2).waitFor()
   await w.locator('.sentPhoto').first().click()
   await w.locator('.preview').waitFor()
-  assert.equal(await w.getByText('Remove image',{exact:true}).count(),0)
+  assert.equal(await w.getByText('Remove image', { exact: true }).count(), 0)
   await w.keyboard.press('Escape')
   assert((await w.locator('.tokens').innerText()).includes('30'))
   await w.locator('textarea').fill('second-turn')
@@ -456,14 +448,14 @@ try {
   await w.locator('aside footer button').first().click()
   if (buddy) {
     const toggle = w.getByRole('switch', { name: /Show Clawd/ })
-    const mascot = w.locator('.compose .clawd img')
+    const mascot = w.locator('.compose .clawd canvas')
     await mascot.waitFor()
     await toggle.click()
     await mascot.waitFor({ state: 'hidden' })
     await toggle.click()
     await mascot.waitFor()
   } else if (process.env.CLAUDEBASE_NO_BUDDY === '1') {
-    await w.getByText(/Clawd Buddy unavailable/).waitFor()
+    await w.getByText(/Claude Pet unavailable/).waitFor()
     assert.equal(await w.locator('.clawd').count(), 0)
   }
   await w.getByText('light', { exact: true }).click()

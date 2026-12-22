@@ -13,7 +13,7 @@ import {
   type SDKUserMessage,
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { Detection, EventData, Run, RunEvent, Usage } from './shared.js'
+import type { AgentInfo, Detection, EventData, Run, RunEvent, Usage } from './shared.js'
 import { entries } from './entries.js'
 import { redact } from './redact.js'
 import { rememberCatalog } from './catalog.js'
@@ -321,6 +321,7 @@ export class Engine {
             : {}),
           canUseTool: ask(turn, send),
           includePartialMessages: true,
+          forwardSubagentText: true,
           promptSuggestions: false,
           abortController: turn.abort,
           spawnClaudeCodeProcess: (o) => launch(turn, o),
@@ -337,6 +338,12 @@ export class Engine {
           return meta
         })
         .catch(() => undefined)
+      const agents = new Map<string, AgentInfo>()
+      const calls = new Map<string, { name?: string; role?: string }>()
+      function update(agent: AgentInfo) {
+        agents.set(agent.id, agent)
+        send({ type: 'agent', agent })
+      }
       let ultra: boolean | undefined
       for await (const m of q) {
         if (turn.abort.signal.aborted) break
@@ -397,12 +404,49 @@ export class Engine {
               notice(m.content)
               hasText = true
               break
-            case 'task_started':
-              notice('Task started · ' + m.description)
+            case 'task_started': {
+              const call = calls.get(m.tool_use_id || '')
+              if (m.task_type === 'local_agent' || m.subagent_type || call) {
+                update({
+                  id: m.task_id,
+                  toolId: m.tool_use_id,
+                  role: m.subagent_type ? redact(m.subagent_type) : call?.role,
+                  name: call?.name,
+                  description: redact(m.description),
+                  prompt: m.prompt && redact(m.prompt),
+                  at: Date.now(),
+                  status: 'running',
+                })
+              } else notice('Task started · ' + m.description)
               break
-            case 'task_notification':
-              notice('Task ' + m.status + ' · ' + m.summary)
+            }
+            case 'task_updated': {
+              const a = agents.get(m.task_id)
+              if (a)
+                update({
+                  ...a,
+                  status: m.patch.status || a.status,
+                  result: m.patch.error ? redact(m.patch.error) : a.result,
+                })
               break
+            }
+            case 'task_progress':
+            case 'task_notification': {
+              const a = agents.get(m.task_id)
+              if (a) {
+                const u = m.usage
+                update({
+                  ...a,
+                  tokens: u?.total_tokens ?? a.tokens,
+                  calls: u?.tool_uses ?? a.calls,
+                  duration: u?.duration_ms ?? ('duration_ms' in m ? m.duration_ms : undefined) ?? a.duration,
+                  ...(m.subtype === 'task_notification'
+                    ? { status: m.status, result: redact(m.summary) }
+                    : { last: m.last_tool_name && redact(m.last_tool_name) }),
+                })
+              } else if (m.subtype === 'task_notification') notice('Task ' + m.status + ' · ' + m.summary)
+              break
+            }
             case 'session_writes_lost':
               notice('Claude Code could not save session data · ' + m.error_code)
               break
@@ -450,6 +494,19 @@ export class Engine {
               entry.model = redact(m.message.model || '')
               entry.messageId = m.message.id
               if (!entry.parent) entry.ultra = ultra
+            }
+            if (entry.kind === 'tool' && entry.toolId && ['Agent', 'Task'].includes(entry.tool || '')) {
+              try {
+                const input = JSON.parse(entry.text)
+                calls.set(entry.toolId, {
+                  name: typeof input.name === 'string' ? input.name : undefined,
+                  role: typeof input.subagent_type === 'string' ? input.subagent_type : undefined,
+                })
+              } catch {}
+            }
+            if (entry.parent && entry.model) {
+              const a = [...agents.values()].find((a) => a.toolId === entry.parent)
+              if (a && a.model !== entry.model) update({ ...a, model: entry.model })
             }
             send({ type: 'entry', entry })
           }

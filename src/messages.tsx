@@ -1,8 +1,10 @@
 import { memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
-import {Children} from 'react'
-import {linked, FileLink,LocalImage,localUrl} from './Links'
-import {Stats} from './Review'
-import type {Git,Change} from './shared'
+import type { AgentInfo } from './shared'
+import { Pet } from './Clawd'
+import { Fragment, Children } from 'react'
+import { linked, FileLink, LocalImage, localUrl } from './Links'
+import { Stats } from './Review'
+import type { Git, Change } from './shared'
 import { thumbnail } from './attachments'
 import type { Picture } from './shared'
 import Markdown from 'react-markdown'
@@ -60,27 +62,38 @@ function Code({ children }: { children?: ReactNode }) {
     </section>
   )
 }
-const decorate=(children:ReactNode)=>Children.map(children,x=>typeof x==='string'?linked(x):x)
+const decorate = (children: ReactNode) =>
+  Children.map(children, (x) => (typeof x === 'string' ? linked(x) : x))
 const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }) {
   return (
     <div className="prose">
       <Markdown
-        urlTransform={url=>/^(?:https?:|[a-z]:[\\/])|^(?![a-z][a-z\d+.-]*:|\/\/)/i.test(url)?url:''}
+        urlTransform={(url) => (/^(?:https?:|[a-z]:[\\/])|^(?![a-z][a-z\d+.-]*:|\/\/)/i.test(url) ? url : '')}
         remarkPlugins={[gfm]}
         skipHtml
         components={{
           pre: Code,
-          p:({children})=><p>{decorate(children)}</p>,
-          li:({children})=><li>{decorate(children)}</li>,
-          td:({children})=><td>{decorate(children)}</td>,
-          code:({children})=><code>{decorate(children)}</code>,
-          img: ({alt,src}) => typeof src==='string'&&src?<LocalImage cwd={cwd} path={localUrl(src)} alt={alt}/>:<span>{alt}</span>,
+          p: ({ children }) => <p>{decorate(children)}</p>,
+          li: ({ children }) => <li>{decorate(children)}</li>,
+          td: ({ children }) => <td>{decorate(children)}</td>,
+          code: ({ children }) => <code>{decorate(children)}</code>,
+          img: ({ alt, src }) =>
+            typeof src === 'string' && src ? (
+              <LocalImage cwd={cwd} path={localUrl(src)} alt={alt} />
+            ) : (
+              <span>{alt}</span>
+            ),
           table: ({ children }) => (
             <div className="scroll">
               <table>{children}</table>
             </div>
           ),
-          a:({href,children})=>href?<FileLink path={/^https?:/i.test(href)?href:localUrl(href)}>{children}</FileLink>:<span>{children}</span>
+          a: ({ href, children }) =>
+            href ? (
+              <FileLink path={/^https?:/i.test(href) ? href : localUrl(href)}>{children}</FileLink>
+            ) : (
+              <span>{children}</span>
+            ),
         }}
       >
         {value}
@@ -95,7 +108,7 @@ function summary(e: Entry) {
   } catch {}
   const file = typeof data.file_path === 'string' ? data.file_path : ''
   const tools: Record<string, [typeof Check, string, unknown]> = {
-    ToolSearch:[Search,'Discover tools',data.query],
+    ToolSearch: [Search, 'Discover tools', data.query],
     Read: [FileText, 'Read', file],
     Write: [FilePenLine, 'Write', file],
     Edit: [FilePenLine, 'Edit', file],
@@ -114,7 +127,13 @@ function summary(e: Entry) {
   }
   const [Icon, label, info] = Object.hasOwn(tools, e.tool || '')
     ? tools[e.tool!]
-    : ([Wrench, e.tool?.startsWith('mcp__')?'MCP · '+e.tool.split('__').at(-1)!.replaceAll('_',' ').slice(0,26):e.tool?.slice(0,32)||'Tool result', ''] as const)
+    : ([
+        Wrench,
+        e.tool?.startsWith('mcp__')
+          ? 'MCP · ' + e.tool.split('__').at(-1)!.replaceAll('_', ' ').slice(0, 26)
+          : e.tool?.slice(0, 32) || 'Tool result',
+        '',
+      ] as const)
   return { Icon, label, file, info: typeof info === 'string' ? info : '' }
 }
 interface Location {
@@ -175,27 +194,91 @@ function PhotoView({ picture: p, cwd, session, zoom }: Location & { picture: Pic
     </button>
   )
 }
-function Activity({e,result,running,superMode,turn,cwd}:{e:Entry;result?:Entry;running?:boolean;superMode?:boolean;turn?:Git;cwd:string}){
- const [expanded,set]=useState(false)
- const {Icon,label,info,file}=summary(e)
- const outcome=result||(e.kind==='result'?e:undefined)
- const elapsed=e.at&&outcome?.at&&outcome.at>=e.at?((outcome.at-e.at)/1000).toFixed(1)+' s':''
- const target=file.replaceAll('\\','/').toLowerCase()
- const change=file&&/^(Edit|Write|MultiEdit)$/.test(e.tool||'')&&turn?.changes.find(a=>[a.path,cwd.replaceAll('\\','/')+'/'+a.path].some(f=>f.toLowerCase()===target))
- return <details className={'tool timeline '+(e.parent?'child':'')} onToggle={ev=>set(ev.currentTarget.open)}>
- <summary data-file={file||undefined}><ChevronRight/><Icon/><b>{label}</b><span className="truncate">{file?basename(file):info.slice(0,150)}</span>
- {change&&<span title="Net file delta across the turn"><Stats items={[change]}/></span>}
- {outcome?(outcome.failed?<AlertCircle className="red"/>:<Check className="green"/>):running?<i className={'dot active '+(superMode?'ultra':'')}/>:null}
- </summary>
- {expanded&&<div className="details"><header>{e.tool||e.toolId} {elapsed&&' · '+elapsed}<CopyText value={e.text}/></header>
- {file&&<FileLink path={file}/>}
- {e.kind==='tool'&&<pre>{e.text}</pre>}
- {outcome&&<><header>{outcome.failed?'Failed':'Result'}<CopyText value={outcome.text}/></header><pre>{linked(outcome.text)||'No text returned'}</pre></>}
- </div>}
- </details>
+function Activity({
+  e,
+  result,
+  running,
+  superMode,
+  turn,
+  cwd,
+}: {
+  e: Entry
+  result?: Entry
+  running?: boolean
+  superMode?: boolean
+  turn?: Git
+  cwd: string
+}) {
+  const [expanded, set] = useState(false)
+  const { Icon, label, info, file } = summary(e)
+  const outcome = result || (e.kind === 'result' ? e : undefined)
+  const elapsed =
+    e.at && outcome?.at && outcome.at >= e.at ? ((outcome.at - e.at) / 1000).toFixed(1) + ' s' : ''
+  const target = file.replaceAll('\\', '/').toLowerCase()
+  const change =
+    file &&
+    /^(Edit|Write|MultiEdit)$/.test(e.tool || '') &&
+    turn?.changes.find((a) =>
+      [a.path, cwd.replaceAll('\\', '/') + '/' + a.path].some((f) => f.toLowerCase() === target),
+    )
+  return (
+    <details
+      className={'tool timeline ' + (e.parent ? 'child' : '')}
+      onToggle={(ev) => set(ev.currentTarget.open)}
+    >
+      <summary data-file={file || undefined}>
+        <ChevronRight />
+        <Icon />
+        <b>{label}</b>
+        <span className="truncate">{file ? basename(file) : info.slice(0, 150)}</span>
+        {change && (
+          <span title="Net file delta across the turn">
+            <Stats items={[change]} />
+          </span>
+        )}
+        {outcome ? (
+          outcome.failed ? (
+            <AlertCircle className="red" />
+          ) : (
+            <Check className="green" />
+          )
+        ) : running ? (
+          <i className={'dot active ' + (superMode ? 'ultra' : '')} />
+        ) : null}
+      </summary>
+      {expanded && (
+        <div className="details">
+          <header>
+            {e.tool || e.toolId} {elapsed && ' · ' + elapsed}
+            <CopyText value={e.text} />
+          </header>
+          {file && <FileLink path={file} />}
+          {e.kind === 'tool' && <pre>{e.text}</pre>}
+          {outcome && (
+            <>
+              <header>
+                {outcome.failed ? 'Failed' : 'Result'}
+                <CopyText value={outcome.text} />
+              </header>
+              <pre>{linked(outcome.text) || 'No text returned'}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </details>
+  )
 }
-const Row = memo(function Row({ e, result, cwd, session, zoom,running,superMode,turn }: Location & { e: Entry; result?: Entry;running?:boolean;superMode?:boolean;turn?:Git }) {
- const [raw,setRaw]=useState(false)
+const Row = memo(function Row({
+  e,
+  result,
+  cwd,
+  session,
+  zoom,
+  running,
+  superMode,
+  turn,
+}: Location & { e: Entry; result?: Entry; running?: boolean; superMode?: boolean; turn?: Git }) {
+  const [raw, setRaw] = useState(false)
   if (e.kind === 'user')
     return (
       <div className="user">
@@ -217,12 +300,18 @@ const Row = memo(function Row({ e, result, cwd, session, zoom,running,superMode,
     return (
       <article>
         <header>
-          <i className="mark" />
-          {e.parent ? 'Subagent' : 'Claude Code'}
-          <button className="switchRaw" onClick={()=>setRaw(!raw)}>{raw?'Rich':'Raw'}</button>
+          <Pet phase={running ? 'working' : 'static'} superMode={e.ultra} />
+          <span className={e.ultra ? 'ultra' : ''}>Clawd{e.parent ? ' · Subagent' : ''}</span>
+          <button className="switchRaw" onClick={() => setRaw(!raw)}>
+            {raw ? 'Rich' : 'Raw'}
+          </button>
           <CopyText value={e.text} />
         </header>
-        {raw||e.text.includes('\x1b')?<pre className="raw">{e.text}</pre>:<Prose value={e.text} cwd={cwd} />}
+        {raw || e.text.includes('\x1b') ? (
+          <pre className="raw">{e.text}</pre>
+        ) : (
+          <Prose value={e.text} cwd={cwd} />
+        )}
       </article>
     )
   if (e.kind === 'error' || e.kind === 'notice')
@@ -232,8 +321,59 @@ const Row = memo(function Row({ e, result, cwd, session, zoom,running,superMode,
         <span>{e.text}</span>
       </div>
     )
-  return <Activity {...{e,result,cwd,running,superMode,turn}}/>
+  return <Activity {...{ e, result, cwd, running, superMode, turn }} />
 })
+function roleColor(role: string) {
+  if (/explor/i.test(role)) return '#6aa6f8'
+  if (/review/i.test(role)) return '#5cc493'
+  if (/plan/i.test(role)) return '#e5b84e'
+  if (/implement/i.test(role)) return '#d97757'
+  return ['#6fb8c7', '#f48998', '#98b7ed', '#85c787'][
+    Array.from(role).reduce((h, c) => h + c.charCodeAt(0), 0) % 4
+  ]
+}
+function Team({ agents, rows, running }: { agents: AgentInfo[]; rows: Entry[]; running: boolean }) {
+  return (
+    <details open className="team">
+      <summary>
+        <Workflow />
+        Agent Team <small>{agents.length}</small>
+      </summary>
+      {agents.map((a) => {
+        const live = a.status === 'running' && running
+        const activity = rows.filter((e) => e.parent === a.toolId && e.parent)
+        const stats = [
+          a.duration != null && (a.duration / 1000).toFixed(1) + ' s',
+          a.model,
+          a.calls != null && a.calls + ' tool calls',
+          a.tokens != null && a.tokens.toLocaleString() + ' tokens',
+        ].filter(Boolean)
+        return (
+          <details key={a.id} className="agent" data-status={a.status}>
+            <summary>
+              <Pet color={roleColor(a.role || a.name || a.id)} phase={live ? 'working' : 'static'} />
+              <b>{a.name || a.role || a.id}</b>
+              <span className="truncate">{a.description}</span>
+              <small>{a.status}</small>
+            </summary>
+            <div>
+              <small>{[a.name && a.role, a.id, ...stats].filter(Boolean).join(' · ')}</small>
+              <p>{a.prompt || a.description}</p>
+              {a.last && <small>{a.last}</small>}
+              {activity.map((e) => (
+                <details key={rowKey(e)}>
+                  <summary>{e.tool || e.kind}</summary>
+                  <pre>{e.text}</pre>
+                </details>
+              ))}
+              {a.result && <p>{a.result}</p>}
+            </div>
+          </details>
+        )
+      })}
+    </details>
+  )
+}
 const keys = new WeakMap<Entry, number>()
 let sequence = 0
 function rowKey(e: Entry) {
@@ -241,24 +381,49 @@ function rowKey(e: Entry) {
   return keys.get(e)
 }
 export const Messages = memo(function Messages({
-  rows,running,superMode,turn,
+  rows,
+  running,
+  superMode,
+  turn,
+  agents,
   cwd,
   session,
   zoom,
-}: Location & { rows: Entry[]; count: number; running:boolean;superMode?:boolean;turn?:Git }) {
-  const last=rows.findLastIndex(e=>e.kind==='user'&&!e.parent)
+}: Location & {
+  rows: Entry[]
+  agents?: AgentInfo[]
+  count: number
+  running: boolean
+  superMode?: boolean
+  turn?: Git
+}) {
+  const last = rows.findLastIndex((e) => e.kind === 'user' && !e.parent)
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
   const tools = new Set(rows.filter((e) => e.kind === 'tool').map((e) => e.toolId))
-  return rows.map((e,i) =>
+  const teams = new Map<Entry, AgentInfo[]>()
+  for (const agent of agents || []) {
+    const i = rows.findIndex((r) => r.toolId && r.toolId === agent.toolId)
+    const user =
+      i < 0
+        ? rows.findLast((r) => r.kind === 'user' && !!r.at && r.at <= agent.at)
+        : rows.slice(0, i).findLast((r) => r.kind === 'user')
+    if (user) teams.set(user, [...(teams.get(user) || []), agent])
+  }
+  return rows.map((e, i) =>
     e.kind === 'result' && tools.has(e.toolId) ? null : (
-      <Row
-        key={rowKey(e)}
-        e={e} running={i>last&&running} superMode={i>last?superMode:undefined} turn={i>last?turn:undefined}
-        cwd={cwd}
-        session={session}
-        zoom={zoom}
-        result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
-      />
+      <Fragment key={rowKey(e)}>
+        <Row
+          e={e}
+          running={i > last && running && (e.kind !== 'assistant' || i === rows.length - 1)}
+          superMode={i > last ? superMode : undefined}
+          turn={i > last ? turn : undefined}
+          cwd={cwd}
+          session={session}
+          zoom={zoom}
+          result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
+        />
+        {teams.has(e) && <Team agents={teams.get(e)!} running={running} rows={rows} />}
+      </Fragment>
     ),
   )
 })
