@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import { chat, receive, active, age, basename, type Chat } from './state'
 import { FileMenu } from './Links'
+import { Settings } from './Settings'
 import { Review, Stats } from './Review'
 import { Messages, Approve, CopyText } from './messages'
 import type { Prefs, Theme } from './api'
@@ -150,6 +151,7 @@ function App() {
     follow = useRef(true)
   const cwd = p?.cwd || ''
   const c = open.get(cwd)
+  const [computer, setComputer] = useState(() => localStorage.getItem('deskdive.panel') === 'true')
   const panels = usePanels(cwd, p?.roots || emptyRoots)
   const [external, setExternal] = useState(() => localStorage.getItem('links.external') === 'true')
   const web = (url: string) => (external ? void api.external(url) : panels.open('Browser', url))
@@ -939,7 +941,7 @@ function App() {
         )}
         {drag && <div className="drop">Drop images to attach</div>}
         {sidebar && (
-          <aside>
+          <aside inert={view === 'Settings'}>
             <header>
               <i className="mark" />
               ClaudeBase
@@ -1043,7 +1045,7 @@ function App() {
             </footer>
           </aside>
         )}
-        <main>
+        <main inert={view === 'Settings'}>
           <header className="bar">
             {!sidebar && (
               <button className="icon" title="Show sidebar" onClick={() => side(true)}>
@@ -1221,6 +1223,9 @@ function App() {
               <Panel
                 panels={panels}
                 cwd={cwd}
+                computer={computer}
+                chat={c}
+                stop={stop}
                 blocked={(!!view && !floating) || !!err || drag}
                 refresh={refresh}
                 attach={(name) => {
@@ -1268,7 +1273,53 @@ function App() {
             </button>
           </footer>
         </main>
-        {view && !floating && (
+        {view === 'Settings' && (
+          <Settings
+            prefs={p}
+            c={c}
+            version={info?.version}
+            gateway={data.gateway || info?.gateway}
+            permission={modeNames[label as Run['mode']] || label}
+            model={availableModel}
+            terminal={terminal}
+            view={setView}
+            change={async (theme) => {
+              await api.settings(theme, p.model)
+              setP({ ...p, theme })
+            }}
+            available={clawdAvailable}
+            show={[
+              showClawd,
+              (v) => {
+                localStorage.setItem('clawd.hidden', String(!v))
+                setShowClawd(v)
+              },
+            ]}
+            animate={[
+              animate,
+              (v) => {
+                localStorage.setItem('clawd.still', String(!v))
+                setAnimate(v)
+              },
+            ]}
+            external={[
+              external,
+              (v) => {
+                localStorage.setItem('links.external', String(v))
+                setExternal(v)
+              },
+            ]}
+            computer={[
+              computer,
+              (v) => {
+                localStorage.setItem('deskdive.panel', String(v))
+                setComputer(v)
+                if (!v) for (const tab of panels.tabs) if (tab.kind === 'Computer Use') panels.close(tab)
+              },
+            ]}
+          />
+        )}
+        {view && view !== 'Settings' && !floating && (
           <div
             className="veil"
             onMouseDown={(e) => {
@@ -1316,42 +1367,8 @@ function App() {
               {view === 'Commands' && (
                 <CommandList data={data} skills={c?.info?.skills || []} pick={insertCommand} />
               )}
-              {(view === 'Settings' || view === 'Claude Code') && (
+              {view === 'Claude Code' && (
                 <>
-                  {view === 'Settings' && (
-                    <>
-                      <div className="caption">Appearance</div>
-                      <div className="themes">
-                        {(['dark', 'light', 'system'] as const).map((t) => (
-                          <button
-                            className={p.theme === t ? 'selected' : ''}
-                            key={t}
-                            onClick={() => settings(t, p.model)}
-                          >
-                            {t}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        className="row"
-                        role="switch"
-                        aria-checked={showClawd}
-                        onClick={() => {
-                          localStorage.setItem('clawd.hidden', String(showClawd))
-                          setShowClawd(!showClawd)
-                        }}
-                      >
-                        Show Clawd above the prompt {showClawd && <Check />}
-                      </button>
-                      {showClawd && clawdAvailable === false && (
-                        <p>Clawd Buddy unavailable. See docs/CLAWD.md for the required local checkout.</p>
-                      )}
-                      <button className="row" onClick={() => toggle('Model')}>
-                        <span className="truncate">Model · {availableModel}</span>
-                        <ChevronRight />
-                      </button>
-                    </>
-                  )}
                   <div className="caption">Claude Code {info?.version}</div>
                   <p>{info?.error || info?.path}</p>
                   <p>
@@ -1393,7 +1410,7 @@ function App() {
                   )}
                 </>
               )}
-              {cwd && ['Settings', 'Claude Code'].includes(view) && (
+              {cwd && view === 'Claude Code' && (
                 <>
                   <p>
                     Use the native console for interactive commands, sign-in, MCP setup, hooks and skills.

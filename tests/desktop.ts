@@ -446,6 +446,11 @@ try {
   if (buddy) await w.locator('.clawd span').waitFor({ state: 'hidden' })
   await w.locator('aside .new').click()
   await w.locator('aside footer button').first().click()
+  await w.getByPlaceholder('Search settings').fill('cpu')
+  await w.getByText(/MiB ·/).waitFor()
+  await w.getByPlaceholder('Search settings').fill('')
+  await w.locator('.settingsNav').getByText('Clawd', { exact: true }).click()
+  await w.screenshot({ path: '.test/settings.png' })
   if (buddy) {
     const toggle = w.getByRole('switch', { name: /Show Clawd/ })
     const mascot = w.locator('.compose .clawd canvas')
@@ -458,9 +463,11 @@ try {
     await w.getByText(/Claude Pet unavailable/).waitFor()
     assert.equal(await w.locator('.clawd').count(), 0)
   }
+  await w.locator('.settingsNav').getByText('Appearance').click()
   await w.getByText('light', { exact: true }).click()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 650))
   await w.locator('.app.light').waitFor()
+  await w.keyboard.press('Escape')
   await w.waitForTimeout(250)
   await w.screenshot({ path: '.test/light.png' })
   assert.deepEqual(issues, [])

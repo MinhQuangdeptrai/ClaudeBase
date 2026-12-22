@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Globe,
   House,
+  Monitor,
   GitCompare,
   Maximize2,
   Minimize2,
@@ -29,6 +30,7 @@ const icons = {
   Terminal: Terminal,
   Review: GitCompare,
   Claude: SquareTerminal,
+  'Computer Use': Monitor,
 }
 type Kind = keyof typeof icons
 interface Tab {
@@ -331,7 +333,40 @@ function WebPanel({ visible, tab }: { visible: boolean; tab: Tab }) {
     </>
   )
 }
+function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => void }) {
+  const server = chat?.info?.mcp.find((s) => /^deskdive · /i.test(s))
+  const match = (tool?: string) => /^mcp__deskdive__/i.test(tool || '')
+  const calls = chat?.entries.filter((e) => e.kind === 'tool' && match(e.tool)) || []
+  const approval = chat?.approvals.some((a) => match(a.tool))
+  const last = calls.at(-1)
+  const result = last && chat?.entries.find((e) => e.kind === 'result' && e.toolId === last.toolId)
+  const running = chat?.status === 'running'
+  return (
+    <section className="computer">
+      <h3>DeskDive</h3>
+      <p>
+        {running ? 'CLI initialization' : 'Last CLI initialization'} · {server || 'No connection reported'}
+      </p>
+      {approval && <strong>Waiting for permission in the conversation</strong>}
+      {last && (
+        <p>
+          Last tool · {last.tool?.split('__').at(-1)} ·{' '}
+          {result ? (result.failed ? 'failed' : 'returned') : running ? 'pending' : 'no result'}
+        </p>
+      )}
+      {running && (approval || (last && !result)) && <button onClick={stop}>Stop Claude turn</button>}
+      <p>
+        Use DeskDive for screen preview, local confirmation, takeover and session stop. Stopping a turn does
+        not confirm that desktop control has ended.
+      </p>
+      <p>Configure MCP in Claude Code. This panel does not install or start DeskDive.</p>
+    </section>
+  )
+}
 export function Panel({
+  computer,
+  chat,
+  stop,
   panels: p,
   cwd,
   blocked,
@@ -339,6 +374,9 @@ export function Panel({
   attach,
   refresh,
 }: {
+  computer: boolean
+  chat?: import('./state').Chat
+  stop: () => void
   panels: Panels
   cwd: string
   blocked: boolean
@@ -453,6 +491,8 @@ export function Panel({
                 <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
               ) : t.kind === 'Files' ? (
                 <FileView command={t.command} request={t.request} cwd={t.cwd} attach={attach} />
+              ) : t.kind === 'Computer Use' ? (
+                computer && t.cwd === cwd && <Computer chat={chat} stop={stop} />
               ) : t.kind === 'Review' ? (
                 t.cwd === cwd && review
               ) : (
@@ -507,24 +547,26 @@ export function Panel({
         >
           <section className="panelmenu">
             <small>OPEN IN THIS PANEL</small>
-            {(Object.keys(icons) as Kind[]).map((k) => {
-              const Icon = icons[k]
-              return (
-                <button
-                  key={k}
-                  className="row"
-                  onClick={() => {
-                    p.open(k)
-                    if (k === 'Review') refresh()
-                  }}
-                >
-                  <Icon />
-                  {k === 'Claude' ? 'Claude Code terminal' : k}
-                  {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
-                  {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
-                </button>
-              )
-            })}
+            {(Object.keys(icons) as Kind[])
+              .filter((k) => computer || k !== 'Computer Use')
+              .map((k) => {
+                const Icon = icons[k]
+                return (
+                  <button
+                    key={k}
+                    className="row"
+                    onClick={() => {
+                      p.open(k)
+                      if (k === 'Review') refresh()
+                    }}
+                  >
+                    <Icon />
+                    {k === 'Claude' ? 'Claude Code terminal' : k}
+                    {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
+                    {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
+                  </button>
+                )
+              })}
           </section>
         </div>
       )}

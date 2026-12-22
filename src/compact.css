@@ -486,3 +486,128 @@ article .pet,
 .agent[data-status='failed'] small {
   color: var(--bad);
 }
+.settingsPage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: var(--bg);
+  z-index: 3;
+}
+.settingsNav {
+  background: var(--rail);
+  width: 242px;
+  flex: none;
+  padding: 24px 16px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+.settingsNav label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin: 20px 0;
+}
+.settingsNav input {
+  color: inherit;
+  background: none;
+  outline: none;
+  border: none;
+  width: 100%;
+  font: inherit;
+}
+.settingsNav small {
+  display: block;
+  margin: 20px 10px 8px;
+  color: var(--dim);
+}
+.settingsNav button.row {
+  padding: 8px 12px;
+  margin: 1px 0;
+  width: 100%;
+  justify-content: flex-start;
+}
+.settingsContent {
+  flex: 1;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 54px 6%;
+  overflow: auto;
+}
+.settingsContent h1 {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+  margin: 14px 0 30px;
+}
+.settingsContent .row {
+  width: 100%;
+  padding: 14px 8px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.settingsContent p,
+.settingsContent small,
+.computer p {
+  white-space: pre-line;
+  line-height: 1.75;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.settingsContent button[role='switch'] i {
+  width: 32px;
+  height: 19px;
+  border-radius: 12px;
+  background: var(--line);
+  padding: 3px;
+}
+.settingsContent button[role='switch'] i::after {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+.settingsContent button[aria-checked='true'] i {
+  background: var(--brand);
+}
+.settingsContent button[aria-checked='true'] i::after {
+  margin-left: auto;
+}
+.themeGrid,
+.samples {
+  display: flex;
+  gap: 12px;
+  margin: 20px 0;
+  align-items: end;
+}
+.themeGrid button {
+  display: block;
+  flex: 1;
+  padding: 9px;
+  text-transform: capitalize;
+  border: 1px solid var(--line);
+}
+.themeGrid button[aria-pressed='true'] {
+  border-color: var(--brand);
+}
+.sample {
+  display: block;
+  height: 82px;
+  background: linear-gradient(90deg, #141516 25%, #27282c 25%);
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+.sample.light {
+  background: linear-gradient(90deg, #ddd 25%, #fff 25%);
+}
+.sample.system {
+  background: linear-gradient(130deg, #222 50%, #fff 50%);
+}
+.computer {
+  padding: 20px;
+  overflow: auto;
+}
