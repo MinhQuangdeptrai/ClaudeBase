@@ -167,27 +167,29 @@ try {
     await w.locator('textarea').evaluate((el) => el.scrollHeight > el.clientHeight && el.clientHeight <= 136),
   )
   await w.locator('textarea').fill('')
-  await w.getByTitle('Permission mode').click()
-  await w.getByText('Full access', { exact: true }).click()
   await w.locator('.dangerMode').waitFor()
-  await w.locator('aside .new').click()
+  await w.getByTitle('Permission mode').click()
+  await w.locator('.option').filter({ hasText: 'Plan mode' }).click()
   assert.equal(await w.locator('.dangerMode').count(), 0)
+  await w.locator('aside .new').click()
+  await w.locator('.dangerMode').waitFor()
   const guard = await w.evaluate(async (cwd) => {
     try {
       await window.base.run({
         cwd,
         id: crypto.randomUUID(),
-        resume: false,
+        resume: true,
+        background: true,
         mode: 'bypassPermissions',
         prompt: 'unauthorized',
         model: '',
       })
       return false
     } catch (e) {
-      return String(e).includes('Confirm full access')
+      return String(e).includes('only available to foreground chats')
     }
   }, cwd)
-  assert(guard, 'Full access requires an explicit per-session grant')
+  assert(guard, 'Full access must never propagate to a background writer')
   await w.locator('textarea').fill('/comp')
   await w.locator('.slashPopup').waitFor()
   await w.locator('textarea').press('Tab')
