@@ -30,13 +30,16 @@ export interface Detection {
   version: string
   error?: string
 }
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface Run {
   cwd: string
   id: string
   resume: boolean
   prompt: string
   model: string
-  mode: 'manual' | 'plan' | 'acceptEdits'
+  mode: 'manual' | 'plan' | 'acceptEdits' | 'bypassPermissions' | 'dontAsk'
+  effort?: Effort
+  ultracode?: boolean
   images?: { media_type: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; data: string }[]
 }
 export interface Usage {

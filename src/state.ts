@@ -1,6 +1,8 @@
 import type { Photo } from './attachments'
 import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
+  effort?: import('./shared').Effort
+  ultracode?: boolean
   cwd: string
   id: string
   title: string

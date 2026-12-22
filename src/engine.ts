@@ -16,6 +16,7 @@ import {
 import type { Detection, EventData, Run, RunEvent, Usage } from './shared.js'
 import { entries } from './entries.js'
 import { redact } from './redact.js'
+import { rememberCatalog } from './catalog.js'
 
 const execute = promisify(execFile)
 let checked: { signature: string; version: string } | undefined
@@ -277,6 +278,11 @@ export class Engine {
           settingSources: ['user', 'project', 'local'],
           systemPrompt: { type: 'preset', preset: 'claude_code' },
           permissionMode: r.mode === 'manual' ? 'default' : r.mode,
+          ...(r.mode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
+          ...(r.effort ? { effort: r.effort } : {}),
+          ...(r.ultracode !== undefined
+            ? { settings: { ultracode: r.ultracode }, settingsDelivery: 'initialize' as const }
+            : {}),
           canUseTool: ask(turn, send),
           includePartialMessages: true,
           promptSuggestions: false,
@@ -288,6 +294,10 @@ export class Engine {
           },
         },
       }))
+      void q
+        .initializationResult?.()
+        .then((meta) => rememberCatalog(r.cwd, meta))
+        .catch(() => {})
       for await (const m of q) {
         if (turn.abort.signal.aborted) break
         if (m.type === 'system') {
@@ -297,6 +307,15 @@ export class Engine {
               if (m.session_id !== r.id)
                 throw Error('Claude Code opened a different session. Refresh the session list.')
               const terminal = new Set(m.terminal_slash_commands)
+              rememberCatalog(r.cwd, {
+                terminal: m.terminal_slash_commands ?? [],
+                model: m.model,
+                commands: m.slash_commands,
+              })
+              if (r.effort && m.effort !== undefined && m.effort !== r.effort)
+                notice('CLI effort · ' + (m.effort || 'not applied'))
+              if (r.mode === 'bypassPermissions' && m.permissionMode !== 'bypassPermissions')
+                notice('Full access was not applied. Claude Code reported ' + m.permissionMode + '.')
               send({
                 type: 'init',
                 model: redact(m.model),
@@ -306,6 +325,9 @@ export class Engine {
               })
               break
             }
+            case 'commands_changed':
+              rememberCatalog(r.cwd, { commands: m.commands })
+              break
             case 'api_retry':
               notice(
                 'Claude Code retry ' +

@@ -96,7 +96,7 @@ test(
     assert(!detected.error, detected.error)
     t.diagnostic('Claude Code ' + detected.version)
     let engine: InstanceType<typeof Engine>
-    async function run(prompt: string, resume: boolean, allow: boolean) {
+    async function run(prompt: string, resume: boolean, allow: boolean, full = false) {
       const events: RunEvent[] = []
       let finish: () => void
       const ended = new Promise<void>((resolve) => {
@@ -123,7 +123,7 @@ test(
           prompt,
           resume,
           model: 'sonnet',
-          mode: 'manual',
+          mode: full ? 'bypassPermissions' : 'manual',
           images: resume ? undefined : [image],
         })
         await ended
@@ -155,6 +155,10 @@ test(
     assert(second.some((e) => e.type === 'entry' && e.entry.kind === 'result' && e.entry.failed))
     assert(calls.some((text) => text.includes('fixture-one') && text.includes('fixture-two')))
     await assert.rejects(stat(join(cwd, 'denied.txt')), { code: 'ENOENT' })
+    write = join(cwd, 'full-access-fixture.txt')
+    const full = await run('fixture full access', true, false, true)
+    assert(!full.some((e) => e.type === 'approval'))
+    assert.equal(await readFile(join(cwd, 'full-access-fixture.txt'), 'utf8'), 'Hello 東京')
     const context = await run('/context', true, false)
     assert(context.some((e) => e.type === 'entry' && /context/i.test(e.entry.text)))
     assert(context.some((e) => e.type === 'end' && e.usage?.context != null))
