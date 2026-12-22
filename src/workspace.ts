@@ -120,7 +120,7 @@ export async function resolveFile(cwd: string, path: string): Promise<string> {
 const execute = promisify(execFile)
 function gitBinary() {
   const exe = process.platform === 'win32' ? 'git.exe' : 'git'
-  for (const dir of (process.env.PATH || '').split(delimiter)) {
+  for (const dir of (process.env.PATH || process.env.Path || '').split(delimiter)) {
     if (isAbsolute(dir) && !/^[\\/]{2}/.test(dir) && existsSync(join(dir, exe))) return join(dir, exe)
   }
   throw Object.assign(new Error('Git is unavailable.'), { code: 'ENOENT' })

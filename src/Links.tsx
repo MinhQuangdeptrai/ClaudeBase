@@ -106,7 +106,11 @@ export function FileMenu({
       if (!ref.current?.contains(e.target as Node)) hide()
     }
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') hide()
+      if (e.key === 'Escape' && ref.current) {
+        e.preventDefault()
+        e.stopPropagation()
+        hide()
+      }
     }
     const act = async (e: MouseEvent) => {
       const context = e.type === 'contextmenu'
