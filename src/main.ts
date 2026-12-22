@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
@@ -27,6 +28,20 @@ const ptys = new TerminalService((e) => {
 let quitting = false
 let images: Images | undefined
 const prefsFile = join(app.getPath('userData'), 'preferences.json')
+// Keep only a one-way identifier of replies for which the CLI acknowledged
+// the Ultracode flag. No second transcript or attachment store.
+const modesFile = join(app.getPath('userData'), 'ultra-replies.json')
+const ultraReplies = new Set<string>()
+try {
+  const rows = JSON.parse(readFileSync(modesFile, 'utf8'))
+  if (Array.isArray(rows))
+    for (const key of rows) if (typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)) ultraReplies.add(key)
+} catch {}
+const replyKey = (id: string, message: string) =>
+  createHash('sha256')
+    .update(id + '\0' + message)
+    .digest('hex')
+let modeChanged = false
 const prefs: Prefs = { roots: [], cwd: '', selected: {}, theme: 'dark', model: '', interrupted: {} }
 try {
   const p = JSON.parse(readFileSync(prefsFile, 'utf8'))
@@ -93,7 +108,16 @@ async function available(cwd: string, id: string) {
   }
 }
 function event(e: RunEvent) {
+  if (e.type === 'entry' && e.entry.ultra && e.entry.messageId) {
+    ultraReplies.add(replyKey(e.id, e.entry.messageId))
+    modeChanged = true
+  }
   if (e.type === 'end') {
+    if (modeChanged)
+      try {
+        writeFileSync(modesFile, JSON.stringify([...ultraReplies]))
+        modeChanged = false
+      } catch {}
     for (const [cwd, id] of busy)
       if (id === e.id) {
         busy.delete(cwd)
@@ -276,9 +300,16 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     save()
   },
   sessions: (cwd, q) => ws.sessions(root(cwd), text(q)),
-  history: (cwd, id, n) => {
+  picture: (cwd, id, message, index) => {
+    check(Number.isSafeInteger(index) && index >= 0)
+    return ws.picture(root(cwd), uuid(id), uuid(message), index)
+  },
+  history: async (cwd, id, n) => {
     check(Number.isSafeInteger(n) && n >= 0)
-    return ws.history(root(cwd), uuid(id), n)
+    const page = await ws.history(root(cwd), uuid(id), n)
+    for (const entry of page.entries)
+      if (entry.messageId && ultraReplies.has(replyKey(id, entry.messageId))) entry.ultra = true
+    return page
   },
   async rename(cwd, id, title) {
     await available(root(cwd), uuid(id))

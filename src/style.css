@@ -587,13 +587,13 @@ textarea {
   font-size: 14px;
   gap: 6px;
 }
-.user span {
+.user .bubble {
   max-width: 87%;
   background: var(--over);
   border-radius: 16px 16px 4px 16px;
   padding: 12px 16px;
 }
-.user button {
+.user > button {
   order: -1;
   opacity: 0;
 }

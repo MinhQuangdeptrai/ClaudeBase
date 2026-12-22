@@ -1,4 +1,6 @@
-import { memo, useState, isValidElement, type ReactNode } from 'react'
+import { memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
+import { thumbnail } from './attachments'
+import type { Picture } from './shared'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import hljs from 'highlight.js/lib/common'
@@ -117,11 +119,79 @@ function summary(e: Entry) {
     : ([Wrench, e.tool || 'Tool result', ''] as const)
   return { Icon, label, file, info: typeof info === 'string' ? info : '' }
 }
-const Row = memo(function Row({ e, result, cwd }: { e: Entry; result?: Entry; cwd: string }) {
+interface Location {
+  cwd: string
+  session: string
+  zoom: (url: string, name: string) => void
+}
+function PhotoView({ picture: p, cwd, session, zoom }: Location & { picture: Picture }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const [small, set] = useState(p.thumb)
+  const [failed, fail] = useState(false)
+  const name = p.name || 'Attached image'
+  const read = async () => p.url || window.base.picture(cwd, session, p.message!, p.index!)
+  useEffect(() => {
+    if (p.thumb) return
+    let alive = true
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return
+        observer.disconnect()
+        read()
+          .then(thumbnail)
+          .then((v) => {
+            p.thumb = v
+            if (alive) set(v)
+          })
+          .catch(() => {
+            if (alive) fail(true)
+          })
+      },
+      { rootMargin: '240px' },
+    )
+    observer.observe(ref.current!)
+    return () => {
+      alive = false
+      observer.disconnect()
+    }
+  }, [p, session, cwd])
+  return (
+    <button
+      className="sentPhoto"
+      ref={ref}
+      title={name}
+      disabled={failed}
+      onClick={() =>
+        void read()
+          .then((url) => zoom(url, name))
+          .catch(() => fail(true))
+      }
+    >
+      {small ? (
+        <img src={small} alt={name} loading="lazy" />
+      ) : failed ? (
+        'Image unavailable'
+      ) : (
+        'Loading image…'
+      )}
+    </button>
+  )
+}
+const Row = memo(function Row({ e, result, cwd, session, zoom }: Location & { e: Entry; result?: Entry }) {
   if (e.kind === 'user')
     return (
       <div className="user">
-        <span>{e.text}</span>
+        <div className="bubble">
+          {!!e.pictures?.length && (
+            <div className="sentPhotos">
+              {e.pictures.map((p, i) => (
+                <PhotoView key={i} picture={p} session={session} cwd={cwd} zoom={zoom} />
+              ))}
+            </div>
+          )}
+          {e.text}
+          {e.failed && <small>Attachment delivery unconfirmed</small>}
+        </div>
         <CopyText value={e.text} />
       </div>
     )
@@ -179,12 +249,24 @@ function rowKey(e: Entry) {
   if (!keys.has(e)) keys.set(e, ++sequence)
   return keys.get(e)
 }
-export const Messages = memo(function Messages({ rows, cwd }: { rows: Entry[]; count: number; cwd: string }) {
+export const Messages = memo(function Messages({
+  rows,
+  cwd,
+  session,
+  zoom,
+}: Location & { rows: Entry[]; count: number }) {
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
   const tools = new Set(rows.filter((e) => e.kind === 'tool').map((e) => e.toolId))
   return rows.map((e) =>
     e.kind === 'result' && tools.has(e.toolId) ? null : (
-      <Row key={rowKey(e)} e={e} cwd={cwd} result={e.kind === 'tool' ? results.get(e.toolId) : undefined} />
+      <Row
+        key={rowKey(e)}
+        e={e}
+        cwd={cwd}
+        session={session}
+        zoom={zoom}
+        result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
+      />
     ),
   )
 })

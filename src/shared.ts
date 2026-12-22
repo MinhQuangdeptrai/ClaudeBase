@@ -10,11 +10,24 @@ export interface Entry {
   toolId?: string
   failed?: boolean
   parent?: string
+  at?: number
+  messageId?: string
+  ultra?: boolean
+  model?: string
+  pictures?: Picture[]
+}
+export interface Picture {
+  url?: string
+  thumb?: string
+  message?: string
+  index?: number
+  name?: string
 }
 export interface History {
   entries: Entry[]
   more: boolean
   next: number
+  total?: Usage
 }
 export interface Change {
   path: string
@@ -45,6 +58,8 @@ export interface Run {
 export interface Usage {
   input?: number
   output?: number
+  cacheRead?: number
+  cacheWrite?: number
   cost?: number
   duration?: number
   context?: number
@@ -61,6 +76,15 @@ export type EventData =
   | { type: 'delta'; text: string }
   | { type: 'approval'; approval: Approval }
   | { type: 'resolved'; requestId: string }
-  | { type: 'init'; model: string; commands: string[]; mcp: string[]; skills: string[] }
+  | {
+      type: 'init'
+      model: string
+      commands: string[]
+      mcp: string[]
+      skills: string[]
+      permission?: string
+      effort?: string | null
+      ultra?: boolean
+    }
   | { type: 'end'; status: 'done' | 'stopped' | 'failed'; usage?: Usage; error?: string }
 export type RunEvent = EventData & { id: string }

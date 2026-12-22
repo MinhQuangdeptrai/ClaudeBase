@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useReducer, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { stage, discard, type Photo } from './attachments'
+import { stage, discard, releasePictures, type Photo } from './attachments'
 import {
   ImagePlus,
   ArrowUp,
@@ -119,6 +119,10 @@ function App() {
   const [searching, setSearching] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const [preview, previewImage] = useState<Photo>()
+  const [zoom] = useState(() => (url: string, name: string) => {
+    previewImage({ id: '', name, url })
+    setView('Image preview')
+  })
   const [drag, setDrag] = useState(false)
   const [view, setView] = useState('')
   const [err, error] = useState('')
@@ -203,8 +207,10 @@ function App() {
         !t.photos.length &&
         !t.staging &&
         open.get(t.cwd) !== t
-      )
+      ) {
+        releasePictures(t.entries)
         cache.delete(key)
+      }
     setTimeout(() => area.current?.focus(), 30)
   }
   function start() {
@@ -221,6 +227,10 @@ function App() {
       const h = await api.history(x.cwd, x.id, more ? x.offset : 0)
       const el = scroll.current,
         prev = el?.scrollHeight || 0
+      if (!more) {
+        releasePictures(x.entries)
+        x.total = h.total
+      }
       x.entries = more ? [...h.entries, ...x.entries] : h.entries
       x.more = h.more
       x.offset = h.next
@@ -340,11 +350,9 @@ function App() {
     x.files = []
     x.entries.push({
       kind: 'user',
-      text:
-        prompt +
-        (photos.length
-          ? '\n[' + photos.length + ' image' + (photos.length > 1 ? 's' : '') + ' attached]'
-          : ''),
+      text: prompt,
+      at: Date.now(),
+      pictures: photos.map(({ name, thumb, url }) => ({ name, thumb, url })),
     })
     follow.current = true
     query('')
@@ -404,8 +412,13 @@ function App() {
       if (e.type === 'entry' && e.entry.kind === 'assistant' && !e.entry.parent) x.streamChanged?.()
       if (e.type === 'end') {
         if (x.sent) {
-          if (e.status === 'done') x.sent.photos.forEach((f) => discard(x.id, f))
+          if (e.status === 'done') x.sent.photos.forEach((f) => void api.removeImage(x.id, f.id))
           else {
+            const input = x.entries.findLast((row) => row.kind === 'user')
+            if (input) {
+              input.pictures = undefined
+              input.failed = true
+            }
             x.photos = x.sent.photos
             if (!x.draft) {
               x.draft = x.sent.draft
@@ -578,6 +591,7 @@ function App() {
               for (const [k, x] of cache)
                 if (x.cwd === path) {
                   x.photos.forEach((f) => discard(x.id, f))
+                  releasePictures(x.entries)
                   cache.delete(k)
                 }
               load(next)
@@ -616,7 +630,7 @@ function App() {
                   setView('Image preview')
                 }}
               >
-                <img src={f.url} alt={f.name} />
+                <img src={f.thumb || f.url} alt={f.name} />
               </button>
               <button className="remove" title="Remove image" onClick={() => removePhoto(c, f)}>
                 <X />
@@ -1000,7 +1014,13 @@ function App() {
                         </button>
                       )}
                       {c.loading && <small>Loading history…</small>}
-                      <Messages rows={c.entries} count={c.entries.length} cwd={cwd} />
+                      <Messages
+                        rows={c.entries}
+                        count={c.entries.length}
+                        cwd={cwd}
+                        session={c.id}
+                        zoom={zoom}
+                      />
                       {active(c) && <Stream chat={c} follow={follow} />}
                       {active(c) && (
                         <div className="working">
@@ -1174,10 +1194,12 @@ function App() {
               <>
                 <img className="preview" src={preview.url} alt={preview.name} />
                 <p>{preview.name}</p>
-                <button onClick={() => removePhoto(c, preview)}>
-                  <Trash2 />
-                  Remove image
-                </button>
+                {preview.id && (
+                  <button onClick={() => removePhoto(c, preview)}>
+                    <Trash2 />
+                    Remove image
+                  </button>
+                )}
               </>
             )}
             {view === 'Projects' && projects}

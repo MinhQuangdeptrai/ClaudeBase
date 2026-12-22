@@ -149,6 +149,16 @@ test(
     assert(first.some((e) => e.type === 'entry' && e.entry.kind === 'result' && !e.entry.failed))
     assert.equal(await readFile(join(cwd, 'allowed.txt'), 'utf8'), 'Hello 東京')
     assert((await getSessionMessages(id, { dir: cwd })).length >= 3)
+    const workspace = await import('../src/workspace.js')
+    const restored = await workspace.history(cwd, id, 0)
+    const pic = restored.entries.find((e) => e.pictures?.length)?.pictures?.[0]
+    assert(pic?.message && pic.index !== undefined, 'image reference in native transcript')
+    assert.equal(
+      await workspace.picture(cwd, id, pic.message, pic.index),
+      'data:image/png;base64,' + image.data,
+    )
+    assert(!JSON.stringify(restored).includes(image.data))
+    t.diagnostic('Native transcript usage ' + JSON.stringify(restored.total))
     write = join(cwd, 'denied.txt')
     const second = await run('fixture-two', true, false)
     assert(second.some((e) => e.type === 'approval'))

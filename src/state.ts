@@ -23,6 +23,8 @@ export type Chat = {
   info?: Extract<RunEvent, { type: 'init' }>
   turn?: { started: number; tool?: { at: number; name: string; file: string } }
   usage?: Usage
+  total?: Usage
+  confirmedUltra?: boolean
 }
 export function chat(cwd: string, s?: Session): Chat {
   return {
@@ -65,6 +67,7 @@ export function receive(c: Chat, e: RunEvent) {
       break
     case 'init':
       c.saved = true
+      c.confirmedUltra = e.ultra
       c.turn ??= { started: Date.now() }
       c.info = e
       break
@@ -81,6 +84,7 @@ export function receive(c: Chat, e: RunEvent) {
       c.approvals = []
       c.status = e.status
       c.usage = e.usage
+      if (e.usage) c.total = addUsage(c.total, e.usage)
       if (e.error) c.entries.push({ kind: 'error', text: e.error })
       if (e.status === 'stopped')
         c.entries.push({
@@ -88,6 +92,15 @@ export function receive(c: Chat, e: RunEvent) {
           text: 'Turn interrupted. Check any partial edits before continuing.',
         })
   }
+}
+export function addUsage(prev: Usage | undefined, next: Usage) {
+  const result = { ...prev }
+  for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const) {
+    const value = next[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+      result[key] = (prev?.[key] ?? 0) + value
+  }
+  return result
 }
 export const basename = (s: string) => s.split(/[\\/]/).filter(Boolean).pop() || s
 export function age(time: number) {

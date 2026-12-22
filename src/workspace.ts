@@ -11,10 +11,50 @@ import type { HistoryRequest } from './history-worker.js'
 // SDK transcript reconstruction is CPU intensive. One worker per request lets us
 // discard superseded searches and release the entire transcript heap on exit.
 let searchWorker: Worker | undefined
+let reader: Worker | undefined
+let expire: NodeJS.Timeout | undefined
+let sequence = 0
+const jobs = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
+function fromTranscript<T>(request: HistoryRequest): Promise<T> {
+  clearTimeout(expire)
+  if (!reader) {
+    const current = (reader = new Worker(new URL('./history-worker.mjs', import.meta.url), {
+      workerData: { reader: true },
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 512 },
+    }))
+    const fail = () => {
+      if (current !== reader) return
+      reader = undefined
+      for (const job of jobs.values()) job.reject(Error('Transcript read interrupted. Refresh to retry.'))
+      jobs.clear()
+    }
+    current.once('error', fail)
+    current.once('exit', fail)
+    current.on('message', ({ id, error, value }) => {
+      if (current !== reader) return
+      const job = jobs.get(id)
+      jobs.delete(id)
+      if (error) job?.reject(Error(error))
+      else job?.resolve(value)
+      if (!jobs.size)
+        expire = setTimeout(() => {
+          reader = undefined
+          void current.terminate()
+        }, 15000)
+    })
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++sequence
+    jobs.set(id, { resolve, reject })
+    reader!.postMessage({ id, request })
+  })
+}
 function read<T>(request: HistoryRequest): Promise<T> {
   if (import.meta.url.endsWith('.ts')) {
     return import('./history-worker.js').then((module) => module.handle(request) as Promise<T>)
   }
+  if (request.action === 'history' || request.action === 'picture') return fromTranscript<T>(request)
   return new Promise((accept, reject) => {
     const worker = new Worker(new URL('./history-worker.mjs', import.meta.url), {
       workerData: request,
@@ -39,6 +79,9 @@ export function sessions(cwd: string, search = ''): Promise<Session[]> {
 }
 export function history(cwd: string, id: string, offset: number): Promise<History> {
   return read({ action: 'history', cwd, id, offset })
+}
+export function picture(cwd: string, id: string, message: string, index: number): Promise<string> {
+  return read({ action: 'picture', cwd, id, message, index })
 }
 export function rename(cwd: string, id: string, title: string): Promise<void> {
   return read({ action: 'rename', cwd, id, title })

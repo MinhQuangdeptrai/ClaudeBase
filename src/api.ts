@@ -47,6 +47,7 @@ export interface API {
   settings(theme: Theme, model: string): Promise<void>
   sessions(path: string, search: string): Promise<Session[]>
   history(path: string, id: string, offset: number): Promise<History>
+  picture(path: string, id: string, message: string, index: number): Promise<string>
   rename(path: string, id: string, title: string): Promise<void>
   git(path: string): Promise<Git>
   diff(path: string, file: string): Promise<string>

@@ -329,10 +329,14 @@ export class Engine {
           },
         },
       }))
-      void q
+      const metadata = q
         .initializationResult?.()
-        .then((meta) => rememberCatalog(r.cwd, meta))
-        .catch(() => {})
+        .then((meta) => {
+          rememberCatalog(r.cwd, meta)
+          return meta
+        })
+        .catch(() => undefined)
+      let ultra: boolean | undefined
       for await (const m of q) {
         if (turn.abort.signal.aborted) break
         if (m.type === 'system') {
@@ -342,6 +346,7 @@ export class Engine {
               if (m.session_id !== r.id)
                 throw Error('Claude Code opened a different session. Refresh the session list.')
               const terminal = new Set(m.terminal_slash_commands)
+              if (r.ultracode !== undefined && (await metadata)?.settings_applied) ultra = r.ultracode
               rememberCatalog(r.cwd, {
                 terminal: m.terminal_slash_commands ?? [],
                 model: m.model,
@@ -354,6 +359,9 @@ export class Engine {
               send({
                 type: 'init',
                 model: redact(m.model),
+                permission: m.permissionMode,
+                effort: m.effort,
+                ultra,
                 commands: (m.slash_commands ?? []).filter((c) => !terminal.has(c)).map(redact),
                 skills: (m.skills ?? []).map(redact),
                 mcp: (m.mcp_servers ?? []).map((s) => redact(s.name + ' · ' + s.status)),
@@ -432,6 +440,12 @@ export class Engine {
               pending = ''
               hasText = true
             }
+            entry.at = Date.now()
+            if (m.type === 'assistant') {
+              entry.model = redact(m.message.model || '')
+              entry.messageId = m.message.id
+              if (!entry.parent) entry.ultra = ultra
+            }
             send({ type: 'entry', entry })
           }
         } else if (m.type === 'result') {
@@ -439,6 +453,8 @@ export class Engine {
           usage.cost = m.total_cost_usd
           usage.input = m.usage?.input_tokens
           usage.output = m.usage?.output_tokens
+          usage.cacheRead = m.usage?.cache_read_input_tokens ?? undefined
+          usage.cacheWrite = m.usage?.cache_creation_input_tokens ?? undefined
           if (m.subtype !== 'success' || m.is_error) {
             end = {
               type: 'end',

@@ -7,6 +7,27 @@
 .photos > div {
   position: relative;
 }
+.sentPhotos {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+}
+.sentPhoto {
+  padding: 0;
+  overflow: hidden;
+  min-width: 80px;
+  min-height: 48px;
+}
+.sentPhoto img {
+  width: 112px;
+  height: 80px;
+  object-fit: cover;
+}
+.bubble small {
+  display: block;
+  color: var(--bad);
+}
 .thumb {
   padding: 0;
   border: 1px solid var(--line);

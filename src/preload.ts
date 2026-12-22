@@ -22,6 +22,7 @@ const methods: (keyof API)[] = [
   'settings',
   'sessions',
   'history',
+  'picture',
   'rename',
   'git',
   'diff',
