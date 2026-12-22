@@ -1,0 +1,387 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import {
+  query,
+  type CanUseTool,
+  type PermissionResult,
+  type Query,
+  type SpawnOptions,
+} from '@anthropic-ai/claude-agent-sdk'
+import type { Detection, EventData, Run, RunEvent, Usage } from './shared.js'
+import { entries } from './entries.js'
+import { redact } from './redact.js'
+
+const execute = promisify(execFile)
+let checked: { signature: string; version: string } | undefined
+const windows = process.platform === 'win32'
+const cli = windows ? 'claude.exe' : 'claude'
+const supervisor = join(
+  /[\\/]app\.asar[\\/]/.test(import.meta.dirname)
+    ? (process as NodeJS.Process & { resourcesPath: string }).resourcesPath
+    : join(import.meta.dirname, '..'),
+  'native',
+  'supervisor.exe',
+)
+
+// Never let the workspace supply a command, a PATH-relative shim or a shell.
+export async function detect(): Promise<Detection> {
+  const dirs = [join(homedir(), '.local', 'bin'), ...(process.env.PATH || '').split(delimiter)]
+  const dir = dirs.find((d) => isAbsolute(d) && !/^[\\/]{2}/.test(d) && existsSync(join(d, cli)))
+  if (!dir)
+    return { path: '', version: '', error: 'Install the native Claude Code CLI and restart ClaudeBase.' }
+  const path = join(dir, cli)
+  try {
+    const file = await stat(path, { bigint: true })
+    if (!file.isFile()) throw Error('Invalid executable.')
+    const signature = [path, file.ino, file.size, file.mtimeNs].join('|')
+    if (checked?.signature === signature) return { path, version: checked.version }
+    const { stdout } = await execute(path, ['--version'], {
+      cwd: homedir(),
+      windowsHide: true,
+      timeout: 8000,
+      maxBuffer: 8192,
+    })
+    const match = /^(\d+\.\d+\.\d+)\b.*Claude Code/im.exec(stdout)
+    if (match) {
+      checked = { signature, version: match[1] }
+      return { path, version: match[1] }
+    }
+  } catch {}
+  return {
+    path,
+    version: '',
+    error: 'Unable to verify Claude Code. Check the installation or update the CLI.',
+  }
+}
+
+type Answer = (allow: boolean, answers?: Record<string, string>) => void
+type End = Extract<EventData, { type: 'end' }>
+type Send = (event: EventData) => void
+interface Turn {
+  abort: AbortController
+  requests: Map<string, Answer>
+  done?: Promise<void>
+  child?: ChildProcess
+  exited?: Promise<void>
+  startupIssue?: string
+  query?: Query
+}
+const deny: PermissionResult = { behavior: 'deny', message: 'The user declined or cancelled this request.' }
+
+function ask(turn: Turn, send: Send): CanUseTool {
+  return async (tool, input, { signal, decisionReason, title, mcpServer }) => {
+    if (signal.aborted || turn.abort.signal.aborted) return deny
+    const json = JSON.stringify(input)
+    if (json.length > 1024 * 1024) {
+      send({
+        type: 'entry',
+        entry: {
+          kind: 'error',
+          text: 'Tool input exceeds the approval preview limit. Denied. Review in native Claude Code.',
+        },
+      })
+      return deny
+    }
+    // Only the main process keeps the actual invocation. The renderer returns
+    // a decision for one request, never replacement tool arguments or grants.
+    const preview = JSON.parse(json, (key, value) => {
+      if (/(^|[-_])(password|passwd|auth(?:orization)?|api[-_]?key|access[-_]?key|secret|token)$/i.test(key))
+        return '[redacted]'
+      return typeof value === 'string' ? redact(value) : value
+    })
+    const requestId = randomUUID()
+    const reason = [
+      mcpServer && 'MCP ' + mcpServer.name + ' (' + mcpServer.source + ')',
+      title,
+      decisionReason,
+      JSON.stringify(preview) !== json &&
+        'Sensitive values are hidden. Only approve if you trust the original arguments.',
+    ]
+      .filter(Boolean)
+      .join('\n')
+    return new Promise<PermissionResult>((resolve) => {
+      const cancel = () => answer(false)
+      const answer: Answer = (allow, answers) => {
+        if (!turn.requests.delete(requestId)) return
+        signal.removeEventListener('abort', cancel)
+        let result: PermissionResult = deny
+        if (allow === true && !signal.aborted && !turn.abort.signal.aborted) {
+          if (tool !== 'AskUserQuestion') result = { behavior: 'allow', updatedInput: input }
+          else if (
+            answers &&
+            Array.isArray(input.questions) &&
+            input.questions.length &&
+            input.questions.every(
+              (q) =>
+                typeof q?.question === 'string' &&
+                Object.hasOwn(answers, q.question) &&
+                typeof answers[q.question] === 'string' &&
+                answers[q.question].trim(),
+            )
+          ) {
+            result = { behavior: 'allow', updatedInput: { ...input, answers } }
+          }
+        }
+        resolve(result)
+        send({ type: 'resolved', requestId })
+      }
+      turn.requests.set(requestId, answer)
+      signal.addEventListener('abort', cancel, { once: true })
+      send({
+        type: 'approval',
+        approval: { requestId, tool: redact(tool), input: preview, reason: redact(reason) },
+      })
+    })
+  }
+}
+
+function launch(turn: Turn, { command, args, cwd, env, signal }: SpawnOptions) {
+  if (turn.abort.signal.aborted) throw Error('Cancelled.')
+  const child = spawn(
+    windows ? supervisor : command,
+    windows ? [String(process.pid), command, ...args] : args,
+    { cwd, env, signal, windowsHide: true, stdio: 'pipe', shell: false },
+  )
+  turn.child = child
+  turn.exited = new Promise((resolve) => child.once('close', () => resolve()))
+  // Classify common early exits without retaining or forwarding raw stderr.
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (line: string) => {
+    if (/unknown option|invalid choice|unrecognized option/i.test(line))
+      turn.startupIssue = 'Unsupported CLI option. Update Claude Code or use the native console.'
+    else if (/CLI supervisor:/.test(line))
+      turn.startupIssue =
+        'The Windows launcher could not start Claude Code in a job. Check application permissions.'
+  })
+  return child
+}
+
+async function close(turn: Turn) {
+  for (const answer of turn.requests.values()) answer(false)
+  try {
+    turn.query?.close()
+  } catch {}
+  if (!turn.child || !turn.exited) return
+  const timer = setTimeout(() => turn.child?.kill('SIGKILL'), 3000)
+  try {
+    await turn.exited
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function describe(error: unknown) {
+  const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 2000)
+  if (/401|403|authentication|not logged in|invalid api key/i.test(message))
+    return message + '\nCheck Claude Code sign-in or gateway credentials in the native console.'
+  if (/unknown option|invalid choice|unsupported|not supported/i.test(message))
+    return message + '\nCheck your Claude Code version and whether the gateway supports this feature.'
+  return message || 'Claude Code returned an error. Open the native console for diagnostics.'
+}
+
+export class Engine {
+  private active = new Map<string, Turn>()
+  private closing = false
+  constructor(
+    private emit: (event: RunEvent) => void,
+    private start = query,
+    private inspect = detect,
+  ) {}
+
+  async run(run: Run) {
+    if (this.closing) throw Error('ClaudeBase is closing.')
+    if (this.active.has(run.id)) throw Error('This session is already running.')
+    const turn: Turn = { abort: new AbortController(), requests: new Map() }
+    this.active.set(run.id, turn)
+    turn.done = this.execute(turn, run)
+  }
+
+  approve(id: string, requestId: string, allow: boolean, answers?: Record<string, string>) {
+    const respond = this.active.get(id)?.requests.get(requestId)
+    if (!respond) throw Error('This request has expired.')
+    respond(allow, answers)
+  }
+
+  stop(id: string) {
+    const turn = this.active.get(id)
+    if (!turn || turn.abort.signal.aborted) return
+    for (const answer of turn.requests.values()) answer(false)
+    turn.abort.abort()
+    // SDK abort requests a graceful shutdown. Bound an unresponsive child.
+    const timer = setTimeout(() => turn.child?.kill('SIGKILL'), 3500)
+    void turn.done?.finally(() => clearTimeout(timer))
+  }
+
+  async shutdown() {
+    this.closing = true
+    for (const id of this.active.keys()) this.stop(id)
+    await Promise.allSettled([...this.active.values()].map((t) => t.done))
+  }
+
+  private async execute(turn: Turn, r: Run) {
+    const send: Send = (e) => this.emit({ ...e, id: r.id })
+    const notice = (text: string) =>
+      send({ type: 'entry', entry: { kind: 'notice', text: redact(text).slice(0, 12000) } })
+    let end: End = {
+      type: 'end',
+      status: 'failed',
+      error: 'Claude Code exited without a result. Check the CLI version and native console.',
+    }
+    let pending = '',
+      lastFlush = 0,
+      hasText = false
+    const usage: Usage = {}
+    const slow = setTimeout(
+      () => notice('Still starting Claude Code. Startup hooks and MCP servers may take time.'),
+      25000,
+    )
+    try {
+      const d = await this.inspect()
+      if (!d.path || d.error) throw Error(d.error || 'Claude Code is not installed.')
+      if (windows && !existsSync(supervisor))
+        throw Error('CLI supervisor missing. Repair the ClaudeBase installation.')
+      if (turn.abort.signal.aborted) return
+      const q = (turn.query = this.start({
+        prompt: r.prompt,
+        options: {
+          cwd: r.cwd,
+          pathToClaudeCodeExecutable: d.path,
+          ...(r.resume ? { resume: r.id } : { sessionId: r.id }),
+          ...(r.model ? { model: r.model } : {}),
+          settingSources: ['user', 'project', 'local'],
+          systemPrompt: { type: 'preset', preset: 'claude_code' },
+          permissionMode: r.mode === 'manual' ? 'default' : r.mode,
+          canUseTool: ask(turn, send),
+          includePartialMessages: true,
+          promptSuggestions: false,
+          abortController: turn.abort,
+          spawnClaudeCodeProcess: (o) => launch(turn, o),
+          onElicitation: async () => {
+            notice('MCP input requires the native console. Request declined.')
+            return { action: 'decline' }
+          },
+        },
+      }))
+      for await (const m of q) {
+        if (turn.abort.signal.aborted) break
+        if (m.type === 'system') {
+          switch (m.subtype) {
+            case 'init': {
+              clearTimeout(slow)
+              if (m.session_id !== r.id)
+                throw Error('Claude Code opened a different session. Refresh the session list.')
+              const terminal = new Set(m.terminal_slash_commands)
+              send({
+                type: 'init',
+                model: redact(m.model),
+                commands: (m.slash_commands ?? []).filter((c) => !terminal.has(c)).map(redact),
+                skills: (m.skills ?? []).map(redact),
+                mcp: (m.mcp_servers ?? []).map((s) => redact(s.name + ' · ' + s.status)),
+              })
+              break
+            }
+            case 'api_retry':
+              notice(
+                'Claude Code retry ' +
+                  m.attempt +
+                  ' of ' +
+                  m.max_retries +
+                  ' · ' +
+                  (m.error_status ?? m.error),
+              )
+              break
+            case 'compact_boundary':
+              notice('Claude Code compacted the context.')
+              break
+            case 'status':
+              if (m.status === 'compacting') notice('Compacting context…')
+              if (m.compact_result === 'failed') notice(m.compact_error || 'Compaction failed.')
+              break
+            case 'local_command_output':
+              notice(m.content)
+              hasText = true
+              break
+            case 'task_started':
+              notice('Task started · ' + m.description)
+              break
+            case 'task_notification':
+              notice('Task ' + m.status + ' · ' + m.summary)
+              break
+            case 'session_writes_lost':
+              notice('Claude Code could not save session data · ' + m.error_code)
+              break
+            case 'informational':
+              if (m.level === 'warning') notice(m.content)
+              break
+            case 'notification':
+              if (m.priority === 'high' || m.priority === 'immediate') notice(m.text)
+              break
+          }
+        } else if (m.type === 'stream_event' && !m.parent_tool_use_id) {
+          const e = m.event
+          if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
+            pending += e.delta.text
+            // Coalesce rapid deltas and keep unfinished tokens together for redaction.
+            if (Date.now() - lastFlush > 32) {
+              let split = pending.length
+              while (
+                split > 0 &&
+                !/[\s\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Thai}]/u.test(
+                  pending[split - 1],
+                )
+              )
+                split--
+              lastFlush = Date.now()
+              if (split > 0) {
+                send({ type: 'delta', text: redact(pending.slice(0, split)) })
+                pending = pending.slice(split)
+              }
+            }
+          }
+        } else if (m.type === 'assistant' || m.type === 'user') {
+          if (m.type === 'assistant' && m.context_usage) {
+            usage.context = m.context_usage.total_tokens
+            usage.limit = m.context_usage.raw_max_tokens
+          }
+          for (const entry of entries(m)) {
+            if (entry.kind === 'user') continue
+            if (entry.kind === 'assistant' && !entry.parent) {
+              pending = ''
+              hasText = true
+            }
+            send({ type: 'entry', entry })
+          }
+        } else if (m.type === 'result') {
+          usage.duration = m.duration_ms
+          usage.cost = m.total_cost_usd
+          usage.input = m.usage?.input_tokens
+          usage.output = m.usage?.output_tokens
+          if (m.subtype !== 'success' || m.is_error) {
+            end = {
+              type: 'end',
+              status: 'failed',
+              usage,
+              error: describe(m.subtype === 'success' ? m.result : m.errors.join('\n')),
+            }
+          } else {
+            if (!hasText && m.result)
+              send({ type: 'entry', entry: { kind: 'assistant', text: redact(m.result).slice(0, 96000) } })
+            end = { type: 'end', status: 'done', usage }
+          }
+        }
+      }
+    } catch (error) {
+      end = { type: 'end', status: 'failed', error: turn.startupIssue || describe(error) }
+    } finally {
+      clearTimeout(slow)
+      await close(turn)
+      this.active.delete(r.id)
+      send(turn.abort.signal.aborted ? { type: 'end', status: 'stopped' } : end)
+    }
+  }
+}
