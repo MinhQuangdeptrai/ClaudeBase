@@ -83,7 +83,15 @@ writeFileSync(root + '/THIRD-PARTY.txt', notices)
 if (!process.env.NO_ZIP)
   execFileSync(
     'tar.exe',
-    ['-a', '-cf', resolve('release/ClaudeBase-1.5-win32-x64.zip'), '-C', 'release', 'ClaudeBase-1.5'],
+    [
+      '-a',
+      '-cf',
+      resolve('release/ClaudeBase-1.5-win32-x64.zip'),
+      '--exclude=claude-pet',
+      '-C',
+      'release',
+      'ClaudeBase-1.5',
+    ],
     { stdio: 'inherit' },
   )
 console.log(resolve(root, 'ClaudeBase.exe'))
