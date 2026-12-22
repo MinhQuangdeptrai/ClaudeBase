@@ -131,6 +131,60 @@
 .panelbar .selected svg {
   color: var(--brand);
 }
+.panelbar {
+  height: 40px;
+  padding: 0 7px 0 0;
+}
+.panelbar > div {
+  gap: 0;
+}
+.paneltab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-right: 4px;
+  height: 39px;
+  border-bottom: 2px solid transparent;
+}
+.paneltab.selected {
+  border-color: var(--brand);
+}
+.paneltab.selected [role='tab'] {
+  color: var(--text);
+}
+.panelbar .paneltab button {
+  padding: 6px;
+  gap: 6px;
+}
+.panelbar .paneltab .icon {
+  padding: 4px;
+  color: var(--dim);
+}
+.panelbar .paneltab .icon svg {
+  color: inherit;
+  width: 13px;
+  height: 13px;
+}
+.popupNotice,
+.webstatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 11px;
+  gap: 5px;
+  padding: 4px 8px;
+}
+.popupNotice button,
+.webstatus span:last-child {
+  flex: none;
+}
+.webstatus {
+  border-top: 1px solid var(--line);
+}
+.webhost[aria-busy='true'] {
+  border-top: 2px solid var(--brand);
+}
 .panelbar .icon svg {
   width: 15px;
 }

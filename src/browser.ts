@@ -1,7 +1,7 @@
 import { WebContentsView, session, type BrowserWindow } from 'electron'
 import type { Bounds, BrowserAction, BrowserState } from './api'
 
-function validate(value: string) {
+export function validate(value: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 8192)
     throw Error('Enter a website address.')
   let url: URL
@@ -32,6 +32,9 @@ export class PreviewBrowser {
   private rect: Bounds | null = null
   private failed?: { url: string; message: string }
   private pending = ''
+  private popup?: string
+  private status?: number
+  private deadline?: NodeJS.Timeout
   constructor(private window: BrowserWindow) {}
   bounds(b: Bounds | null) {
     if (b && ![b.x, b.y, b.width, b.height].every(Number.isFinite)) throw Error('Invalid bounds.')
@@ -43,6 +46,7 @@ export class PreviewBrowser {
     if (
       !b ||
       this.failed ||
+      this.pending ||
       !this.view.webContents.getURL() ||
       b.x < 0 ||
       b.y < 48 ||
@@ -68,7 +72,10 @@ export class PreviewBrowser {
     this.bounds(this.rect)
     const state: BrowserState = {
       url: this.failed?.url || this.pending || w?.getURL() || '',
-      loading: !this.failed && !!w?.isLoadingMainFrame(),
+      loading: !this.failed && (!!this.pending || !!w?.isLoadingMainFrame()),
+      popup: this.popup,
+      status: this.status,
+      title: w?.getTitle().slice(0, 180),
       back: !!w?.navigationHistory.canGoBack(),
       forward: !!w?.navigationHistory.canGoForward(),
       error: this.failed?.message,
@@ -97,7 +104,14 @@ export class PreviewBrowser {
     })
     this.view = v
     const w = v.webContents
-    w.setWindowOpenHandler(() => ({ action: 'deny' }))
+    v.setBackgroundColor('#18191c')
+    w.setWindowOpenHandler(({ url }) => {
+      try {
+        this.popup = validate(url)
+        this.update()
+      } catch {}
+      return { action: 'deny' }
+    })
     const guard = (e: Electron.Event<{ url: string }>) => {
       try {
         validate(e.url)
@@ -109,32 +123,64 @@ export class PreviewBrowser {
     w.on('will-redirect', guard)
     w.on('will-attach-webview', (e) => e.preventDefault())
     w.on('did-start-navigation', (e) => {
-      if (!e.isMainFrame || e.isSameDocument) return
+      if (this.view !== v || !e.isMainFrame || e.isSameDocument) return
       this.pending = e.url
+      this.status = undefined
+      this.popup = undefined
       this.failed = undefined
+      clearTimeout(this.deadline)
+      this.deadline = setTimeout(() => {
+        if (this.view !== v || !this.pending) return
+        this.failed = { url: this.pending, message: 'The server did not respond within 30 seconds.' }
+        this.pending = ''
+        w.stop()
+        this.update()
+      }, 30000)
       this.update()
     })
     w.on('did-stop-loading', () => {
+      if (this.view !== v) return
+      clearTimeout(this.deadline)
       this.pending = ''
       this.update()
     })
     w.on('did-navigate-in-page', () => this.update())
-    w.on('did-navigate', () => {
+    w.on('page-title-updated', () => this.update())
+    w.on('did-navigate', (_e, _url, status) => {
+      if (this.view !== v) return
+      this.status = status
+      clearTimeout(this.deadline)
       this.pending = ''
       this.failed = undefined
       this.update()
     })
     w.on('did-fail-load', (_e, code, desc, url, main) => {
       if (!main || code === -3 || this.view !== v) return
+      clearTimeout(this.deadline)
       this.failed = { url, message: desc || 'Page failed to load.' }
       this.update()
     })
-    w.on('render-process-gone', () => this.close())
+    w.on('render-process-gone', (_e, details) => {
+      if (this.view !== v) return
+      const url = this.pending || w.getURL()
+      this.close()
+      if (url) {
+        this.failed = { url, message: 'Browser process stopped (' + details.reason + ').' }
+        this.update()
+      }
+    })
     this.window.contentView.addChildView(v)
     this.bounds(this.rect)
     return w
   }
   async action(action: BrowserAction, url?: string): Promise<void> {
+    if (action === 'close') return this.close()
+    if (action === 'dismiss') {
+      this.popup = undefined
+      this.update()
+      return
+    }
+    if (action === 'reload' && this.failed) return this.action('go', this.failed.url)
     if (action === 'go') {
       const target = validate(url || '')
       const w = this.view?.webContents || this.create()
@@ -158,22 +204,22 @@ export class PreviewBrowser {
         if (w.navigationHistory.canGoForward()) w.navigationHistory.goForward()
         break
       case 'reload':
-        if (this.failed) return this.action('go', this.failed.url)
         w.reload()
         break
       case 'stop':
         w.stop()
         break
-      case 'close':
-        this.close()
     }
   }
   close() {
+    clearTimeout(this.deadline)
+    this.status = undefined
+    this.popup = undefined
     const v = this.view
     this.failed = undefined
     this.pending = ''
     this.view = undefined
-    if (!v) return
+    if (!v) return this.update()
     if (!this.window.isDestroyed()) this.window.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close({ waitForBeforeUnload: false })
     this.update()

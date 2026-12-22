@@ -2,13 +2,16 @@ import type { Run, RunEvent, History, Session, Git, Detection } from './shared'
 import type { FilePage, FilePreview } from './files'
 import type { Catalog } from './catalog'
 import type { TerminalEvent } from './terminal'
-export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'close'
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'close' | 'dismiss'
 export interface BrowserState {
   url: string
   loading: boolean
   back: boolean
   forward: boolean
   error?: string
+  popup?: string
+  title?: string
+  status?: number
 }
 export interface Bounds {
   x: number

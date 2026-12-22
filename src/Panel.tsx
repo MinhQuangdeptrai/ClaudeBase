@@ -36,6 +36,8 @@ interface Tab {
   kind: Kind
   cwd: string
   command?: string
+  parked?: boolean
+  request?: number
 }
 export function usePanels(cwd: string, roots: string[]) {
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -51,17 +53,33 @@ export function usePanels(cwd: string, roots: string[]) {
   function open(kind: Kind, command?: string) {
     const old = tabs.find((t) => t.kind === kind && (kind === 'Browser' || t.cwd === cwd))
     const tab: Tab = old
-      ? { ...old, command: command ?? old.command }
-      : { id: crypto.randomUUID(), kind, cwd, command }
+      ? {
+          ...old,
+          parked: false,
+          command: command ?? old.command,
+          request: command ? Date.now() : old.request,
+        }
+      : { id: crypto.randomUUID(), kind, cwd, command, request: command ? Date.now() : undefined }
     setTabs((l) => (old ? l.map((t) => (t.id === old.id ? tab : t)) : [...l, tab]))
     choose(tab.id)
   }
-  function close(tab: Tab) {
-    const rest = tabs.filter((t) => t !== tab)
-    if (active === tab) choose(rest.filter((t) => t.kind === 'Browser' || t.cwd === cwd).at(-1)?.id || '')
+  function close(tab: Tab, park = false) {
+    const rest = park
+      ? tabs.map((t) => (t.id === tab.id ? { ...t, parked: true } : t))
+      : tabs.filter((t) => t.id !== tab.id)
+    if (active?.id === tab.id)
+      choose(rest.filter((t) => !t.parked && (t.kind === 'Browser' || t.cwd === cwd)).at(-1)?.id || '')
     setTabs(rest)
   }
-  const visibleTabs = tabs.filter((t) => t.kind === 'Browser' || t.cwd === cwd)
+  function move(from: string, to: string) {
+    const next = tabs.slice(),
+      i = next.findIndex((t) => t.id === from),
+      j = next.findIndex((t) => t.id === to)
+    if (i < 0 || j < 0 || i === j) return
+    next.splice(j, 0, next.splice(i, 1)[0])
+    setTabs(next)
+  }
+  const visibleTabs = tabs.filter((t) => !t.parked && (t.kind === 'Browser' || t.cwd === cwd))
   useEffect(() => {
     if (active && active.cwd !== cwd && active.kind !== 'Browser') choose('')
     setTabs((l) => l.filter((t) => (t.kind === 'Browser' ? !!roots.length : roots.includes(t.cwd))))
@@ -72,7 +90,22 @@ export function usePanels(cwd: string, roots: string[]) {
     else if (visibleTabs.length) choose(visibleTabs.at(-1)!.id)
     else open('Files')
   }
-  return { active, tabs, visibleTabs, choose, close, open, menu, setMenu, toggle, wide, max, width, size }
+  return {
+    active,
+    tabs,
+    visibleTabs,
+    choose,
+    close,
+    move,
+    open,
+    menu,
+    setMenu,
+    toggle,
+    wide,
+    max,
+    width,
+    size,
+  }
 }
 type Panels = ReturnType<typeof usePanels>
 export function PanelButtons({
@@ -110,7 +143,7 @@ export function PanelButtons({
     </div>
   )
 }
-function WebPanel({ visible }: { visible: boolean }) {
+function WebPanel({ visible, tab }: { visible: boolean; tab: Tab }) {
   const [state, set] = useState<BrowserState>({ url: '', back: false, forward: false, loading: false })
   const [address, edit] = useState('')
   const [invalid, warn] = useState('')
@@ -126,6 +159,12 @@ function WebPanel({ visible }: { visible: boolean }) {
       void window.base.browser('close')
     }
   }, [])
+  useEffect(() => {
+    if (tab.command) {
+      edit(tab.command)
+      go(tab.command)
+    }
+  }, [tab.request])
   useLayoutEffect(() => {
     if (!visible || invalid) {
       void window.base.browserBounds(null)
@@ -225,6 +264,17 @@ function WebPanel({ visible }: { visible: boolean }) {
           <ArrowUpRight />
         </button>
       </form>
+      {state.popup && (
+        <div className="popupNotice">
+          <span className="truncate" title={state.popup}>
+            Blocked new window · {new URL(state.popup).host}
+          </span>
+          <button onClick={() => go(state.popup!)}>Open here</button>
+          <button className="icon" title="Dismiss" onClick={() => window.base.browser('dismiss')}>
+            <X />
+          </button>
+        </div>
+      )}
       <div ref={host} className="webhost" aria-busy={state.loading}>
         {invalid || state.error ? (
           <div role="alert">
@@ -270,6 +320,14 @@ function WebPanel({ visible }: { visible: boolean }) {
           )
         )}
       </div>
+      {state.url && (
+        <div className="webstatus">
+          <span className="truncate">
+            {state.loading ? 'Loading…' : state.error ? 'Load failed' : state.title || state.url}
+          </span>
+          <span>{state.status ? 'HTTP ' + state.status : 'Isolated'}</span>
+        </div>
+      )}
     </>
   )
 }
@@ -298,6 +356,7 @@ export function Panel({
   }
   useEffect(() => {
     confirm(undefined)
+    el.current?.querySelector('.paneltab.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   }, [active?.id, cwd])
   return (
     <>
@@ -327,19 +386,46 @@ export function Panel({
           />
         )}
         <header className="panelbar">
-          <div>
+          <div role="tablist" aria-label="Workspace panels">
             {p.visibleTabs.map((t) => {
               const Icon = icons[t.kind]
               return (
-                <button
+                <div
+                  className={'paneltab ' + (active === t ? 'selected' : '')}
+                  draggable
                   key={t.id}
-                  title={t.kind}
-                  className={active === t ? 'selected' : ''}
-                  onClick={() => p.choose(t.id)}
+                  onDragStart={(e) => e.dataTransfer.setData('application/x-claudebase-tab', t.id)}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-claudebase-tab')) e.preventDefault()
+                  }}
+                  onDrop={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-claudebase-tab')) {
+                      e.stopPropagation()
+                      e.preventDefault()
+                      p.move(e.dataTransfer.getData('application/x-claudebase-tab'), t.id)
+                    }
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault()
+                      confirmClose(t)
+                    }
+                  }}
                 >
-                  <Icon />
-                  {t === active && t.kind}
-                </button>
+                  <button
+                    role="tab"
+                    aria-selected={active === t}
+                    key={t.id}
+                    title={t.kind}
+                    onClick={() => p.choose(t.id)}
+                  >
+                    <Icon />
+                    {t.kind === 'Claude' ? 'Claude Code' : t.kind}
+                  </button>
+                  <button className="icon" title={'Close ' + t.kind} onClick={() => confirmClose(t)}>
+                    <X />
+                  </button>
+                </div>
               )
             })}
           </div>
@@ -353,9 +439,6 @@ export function Panel({
           >
             {wide ? <Minimize2 /> : <Maximize2 />}
           </button>
-          <button className="icon" title="Close tab" onClick={() => active && confirmClose(active)}>
-            <X />
-          </button>
         </header>
         {p.tabs.map((t) => {
           const visible = t === active && (t.kind === 'Browser' || t.cwd === cwd)
@@ -367,11 +450,11 @@ export function Panel({
               onPaste={(e) => e.stopPropagation()}
             >
               {t.kind === 'Browser' ? (
-                <WebPanel visible={visible && !blocked && !p.menu && !resizing && !closing} />
+                <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
               ) : t.kind === 'Files' ? (
                 <FileView cwd={t.cwd} attach={attach} />
               ) : t.kind === 'Review' ? (
-                visible && review
+                t.cwd === cwd && review
               ) : (
                 <Suspense fallback={<small>Opening terminal…</small>}>
                   <TerminalView
@@ -388,10 +471,20 @@ export function Panel({
         })}
         {closing && (
           <div className="closePrompt">
-            <b>Stop this terminal?</b>
-            <p>Closing this tab ends the shell and its running processes.</p>
+            <b>Close this terminal?</b>
+            <p>
+              Keep the shell running and reopen it from Panels, or stop the shell and its child processes.
+            </p>
             <footer>
               <button onClick={() => confirm(undefined)}>Cancel</button>
+              <button
+                onClick={() => {
+                  p.close(closing, true)
+                  confirm(undefined)
+                }}
+              >
+                Keep running
+              </button>
               <button
                 className="primary"
                 onClick={() => {
@@ -427,6 +520,7 @@ export function Panel({
                 >
                   <Icon />
                   {k === 'Claude' ? 'Claude Code terminal' : k}
+                  {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
                   {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
                 </button>
               )
