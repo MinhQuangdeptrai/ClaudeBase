@@ -108,6 +108,39 @@ test('live metadata resolves exact names, separate workspaces, aliases, terminal
   assert(changed.commands.some((row) => row.name === 'replacement'))
 })
 
+test('explicit effort capabilities intersect native reports and model caps, including custom options', async (t) => {
+  const { home, cwd } = await isolated(t)
+  const env = {
+    ANTHROPIC_CUSTOM_MODEL_OPTION: 'gateway/custom',
+    ANTHROPIC_CUSTOM_MODEL_OPTION_SUPPORTED_CAPABILITIES: 'effort,xhigh_effort,max_effort',
+    ANTHROPIC_DEFAULT_OPUS_MODEL: 'gateway/new',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gateway/unsupported',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES: 'thinking',
+  }
+  await writeFile(join(home, 'settings.json'), JSON.stringify({ env, maxEffortLevel: 'high' }))
+  rememberCatalog(cwd, {
+    models: [
+      {
+        value: 'gateway/custom',
+        description: '',
+        displayName: 'Custom',
+        supportedEffortLevels: ['xhigh', 'high', 'medium', 'max'],
+      },
+      {
+        value: 'opus',
+        resolvedModel: 'gateway/old',
+        description: '',
+        displayName: 'Previous',
+        supportedEffortLevels: ['high'],
+      },
+    ],
+  })
+  const rows = (await catalog(cwd)).models
+  assert.deepEqual(rows.find((m) => m.id === 'gateway/custom')?.effort, ['medium', 'high'])
+  assert.equal(rows.find((m) => m.id === 'gateway/new')?.effort, undefined)
+  assert.deepEqual(rows.find((m) => m.id === 'gateway/unsupported')?.effort, [])
+})
+
 test(
   'installed CLI initialize without a prompt reports models and commands',
   { skip: process.env.CLAUDEBASE_NATIVE_TEST !== '1', timeout: 25000 },

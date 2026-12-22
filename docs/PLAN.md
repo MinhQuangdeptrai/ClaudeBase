@@ -9,6 +9,8 @@
 
 7. [x] Version 1.1. Deliver the right panel, native process terminals, sandboxed browser, model discovery, command picker, effort, Ultracode and session-specific Full access. Verify the new packaged desktop independently of the existing installation.
 
+8. [x] Version 1.2. Separate Effort from the external Clawd renderer, place Clawd above the composer, and verify browser failures, retry and navigation in the packaged UI.
+
 ## Implementation map
 
 The desktop is a thin CLI host. The only operations against Git are local read-only project inspection. There is no custom planner, agent runtime, model API, memory store or prompt for UI labels. The optional image path uses [native message blocks](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).

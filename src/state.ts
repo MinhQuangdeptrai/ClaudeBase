@@ -20,6 +20,7 @@ export type Chat = {
   more?: boolean
   offset: number
   info?: Extract<RunEvent, { type: 'init' }>
+  turn?: { started: number; tool?: { at: number; name: string; file: string } }
   usage?: Usage
 }
 export function chat(cwd: string, s?: Session): Chat {
@@ -44,6 +45,17 @@ export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
   switch (e.type) {
     case 'entry':
+      if (c.turn && e.entry.kind === 'tool' && e.entry.tool) {
+        let file = ''
+        try {
+          const input = JSON.parse(e.entry.text)
+          const path = input.file_path || input.notebook_path
+          if (typeof path === 'string') file = basename(path)
+        } catch {
+          /* A truncated tool block has no usable filename. */
+        }
+        c.turn.tool = { at: Date.now(), name: e.entry.tool, file }
+      }
       if (e.entry.kind === 'assistant' && !e.entry.parent) c.partial = ''
       c.entries.push(e.entry)
       break
@@ -51,6 +63,7 @@ export function receive(c: Chat, e: RunEvent) {
       c.partial += e.text
       break
     case 'init':
+      c.turn ??= { started: Date.now() }
       c.info = e
       break
     case 'approval':
@@ -60,6 +73,7 @@ export function receive(c: Chat, e: RunEvent) {
       c.approvals = c.approvals.filter((a) => a.requestId !== e.requestId)
       break
     case 'end':
+      c.turn = undefined
       if (c.partial) c.entries.push({ kind: 'assistant', text: c.partial })
       c.partial = ''
       c.approvals = []

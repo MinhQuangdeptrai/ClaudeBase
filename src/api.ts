@@ -27,7 +27,7 @@ export interface Prefs {
 }
 export interface API {
   fullAccess(cwd: string, id: string, enable: boolean): Promise<boolean>
-  catalog(cwd: string): Promise<Catalog>
+  catalog(cwd: string, effort?: boolean): Promise<Catalog>
   listFiles(cwd: string, path: string): Promise<FilePage>
   previewFile(cwd: string, path: string): Promise<FilePreview>
   browserBounds(bounds: Bounds | null): Promise<void>

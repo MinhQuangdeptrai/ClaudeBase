@@ -43,36 +43,72 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
   )
 }
 export function Efforts({
+  checking,
   levels,
+  locked,
   effort,
   ultra,
   apply,
 }: {
-  levels?: string[]
+  checking: boolean
+  levels?: Effort[]
+  locked?: boolean
   effort?: Effort
   ultra?: boolean
   apply: (v?: Effort, u?: boolean) => void
 }) {
   const [e, set] = useState(effort)
   const [u, toggle] = useState(ultra)
+  const stops = [undefined, ...((!locked && levels) || [])]
+  const index = Math.max(0, stops.indexOf(e))
+  const label = stops[index] ?? 'Default'
+  const max = stops.length - 1
   return (
     <>
-      <p>
-        Choose the effort Claude Code should request. Provider and organization limits can change the applied
-        level.
-      </p>
-      <div className="choices">
-        {(['', 'low', 'medium', 'high', 'xhigh', 'max'] as const).map((l) => (
-          <button
-            key={l}
-            disabled={!!(l && levels && !levels.includes(l))}
-            className={l === (e || '') ? 'selected' : ''}
-            onClick={() => set(l || undefined)}
-          >
-            {l || 'Default'}
-          </button>
-        ))}
-      </div>
+      <section className="effortControl">
+        <output htmlFor="effortLevel">{locked ? 'Managed by Claude Code' : label}</output>
+        {!checking && max > 0 ? (
+          <div className="effortScale">
+            <div className="effortTrack">
+              <i style={{ width: (index / max) * 100 + '%' }} />
+              {stops.map((level, i) => (
+                <button
+                  key={level ?? 'default'}
+                  type="button"
+                  tabIndex={-1}
+                  aria-pressed={index === i}
+                  className={i <= index ? 'reached' : ''}
+                  style={{ left: (i / max) * 100 + '%' }}
+                  onClick={() => set(level)}
+                >
+                  {level ?? 'Default'}
+                </button>
+              ))}
+            </div>
+            <input
+              id="effortLevel"
+              type="range"
+              aria-label="Effort level"
+              min={0}
+              max={max}
+              step={1}
+              value={index}
+              aria-valuetext={label}
+              onChange={(event) => set(stops[event.target.valueAsNumber])}
+            />
+          </div>
+        ) : (
+          <p>
+            {checking
+              ? 'Checking levels with Claude Code…'
+              : locked
+                ? 'Your organization sets the effort level.'
+                : levels
+                  ? 'This model reports no adjustable effort levels.'
+                  : 'No levels reported for this model. Use /effort status in Claude Code to check.'}
+          </p>
+        )}
+      </section>
       <div className="caption">
         <Zap />
         Ultracode
@@ -81,7 +117,7 @@ export function Efforts({
         {([undefined, true, false] as const).map((v) => (
           <button
             key={String(v)}
-            disabled={v === true && !!levels && !levels.includes('xhigh')}
+            disabled={v === true && (checking || (!!levels && !levels.includes('xhigh')))}
             className={u === v ? 'selected' : ''}
             onClick={() => toggle(v)}
           >
@@ -93,14 +129,7 @@ export function Efforts({
         Ultracode lets Claude Code use dynamic workflows. It requires workflows and a model supporting xhigh.
         It can increase token usage.
       </p>
-      <p>
-        {levels === undefined
-          ? 'This model’s capabilities have not been reported. Claude Code may ignore unsupported settings.'
-          : levels.length
-            ? 'CLI effort options · ' + levels.join(', ')
-            : 'This model reports no effort support.'}
-      </p>
-      <button className="primary" onClick={() => apply(e, u)}>
+      <button className="primary" disabled={checking} onClick={() => apply(stops[index], u)}>
         Apply to session
       </button>
     </>

@@ -2,7 +2,7 @@
 
 ## Discovery
 
-Opening a picker reads the effective Claude Code settings through the [TypeScript SDK](https://code.claude.com/docs/en/agent-sdk/typescript). It never launches a second Claude session, sends a prompt or calls a provider endpoint. The SDK may read Windows policy through the registry. Its local settings resolver omits the administrator's optional policy helper, so the running CLI has the final say.
+The pickers read effective Claude Code settings through the [TypeScript SDK](https://code.claude.com/docs/en/agent-sdk/typescript). The SDK may read Windows policy through the registry. Its local settings resolver omits the administrator's optional policy helper, so the running CLI has the final say.
 
 The catalog resolves configured aliases from the model environment overrides and shows a gateway model's exact identifier separately from its optional display label. If no exact identifier is known yet, the native alias remains available. Setting a model passes that choice to Claude Code. Leaving the model unset allows Claude Code to choose. An identifier in the picker does not guarantee provider availability or access. Restrictions in Claude Code still apply.
 
@@ -12,7 +12,7 @@ The submitted turn's SDK initialization adds resolved models, available effort l
 
 ## Effort and Ultracode
 
-The CLI supports requesting low, medium, high, xhigh or max effort. Available levels depend on the chosen model, organization limits and environment overrides. Unknown capabilities remain unspecified until the CLI reports them. Use `/effort status` to inspect the current value. See [model configuration](https://code.claude.com/docs/en/model-config).
+Opening Effort before the first turn can start a short-lived CLI metadata check in the trusted project. It uses bare mode, an empty input stream, no tools, strict MCP configuration and no session persistence. It submits no user prompt. Concurrent checks share one process per project. Normal turn initialization replaces the cached model information. The slider intersects the CLI's reported levels with any explicit capability list and applies available effort caps. Default omits the override. Unknown or locked choices do not produce a slider. The live provider may still apply a lower value. Use `/effort status` to inspect the current value. See [model configuration](https://code.claude.com/docs/en/model-config).
 
 Ultracode is an independent Claude Code setting. It allows Claude Code to coordinate dynamic workflows on substantive tasks, which can consume significantly more tokens and time. It requires enabled workflows and model support for xhigh. The application passes the requested setting to the CLI on the submitted turn. Claude Code controls whether a workflow actually runs. See [dynamic workflows](https://code.claude.com/docs/en/workflows).
 

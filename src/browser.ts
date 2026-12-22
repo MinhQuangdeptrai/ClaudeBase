@@ -6,10 +6,15 @@ function validate(value: string) {
     throw Error('Enter a website address.')
   let url: URL
   const input = value.trim()
-  const local = /^(?:localhost|127(?:\.\d+){3}|\[::1\])(?=[:/]|$)/i
+  const local = /^(?:localhost|127(?:\.\d+){3}|\[::1\])(?=[:/?#]|$)/i
+  const domainPort = /^[\w.-]+\.[\w-]+:\d+(?:[/?#]|$)/
   try {
     url = new URL(
-      local.test(input) ? 'http://' + input : /^[a-z][a-z0-9+.-]*:/i.test(input) ? input : 'https://' + input,
+      local.test(input)
+        ? 'http://' + input
+        : !domainPort.test(input) && /^[a-z][a-z0-9+.-]*:/i.test(input)
+          ? input
+          : 'https://' + input,
     )
   } catch {
     throw Error('Invalid website address.')
@@ -25,15 +30,20 @@ function validate(value: string) {
 export class PreviewBrowser {
   private view?: WebContentsView
   private rect: Bounds | null = null
+  private failed?: { url: string; message: string }
+  private pending = ''
   constructor(private window: BrowserWindow) {}
   bounds(b: Bounds | null) {
-    if (b && !['x', 'y', 'width', 'height'].every((k) => Number.isFinite(b[k as keyof Bounds])))
-      throw Error('Invalid bounds.')
+    if (b && ![b.x, b.y, b.width, b.height].every(Number.isFinite)) throw Error('Invalid bounds.')
     this.rect = b
-    if (!this.view) return
+    if (!this.view || this.window.isDestroyed()) return
     const [w, h] = this.window.getContentSize()
+    const zoom = this.window.webContents.getZoomFactor()
+    if (b) b = { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom }
     if (
       !b ||
+      this.failed ||
+      !this.view.webContents.getURL() ||
       b.x < 0 ||
       b.y < 48 ||
       b.width < 50 ||
@@ -52,15 +62,16 @@ export class PreviewBrowser {
     })
     this.view.setVisible(true)
   }
-  private update(error?: string) {
+  private update() {
     if (this.window.isDestroyed()) return
     const w = this.view?.webContents
+    this.bounds(this.rect)
     const state: BrowserState = {
-      url: w?.getURL() || '',
-      loading: !!w?.isLoading(),
+      url: this.failed?.url || this.pending || w?.getURL() || '',
+      loading: !this.failed && !!w?.isLoadingMainFrame(),
       back: !!w?.navigationHistory.canGoBack(),
       forward: !!w?.navigationHistory.canGoForward(),
-      error,
+      error: this.failed?.message,
     }
     this.window.webContents.send('browser', state)
   }
@@ -87,9 +98,9 @@ export class PreviewBrowser {
     this.view = v
     const w = v.webContents
     w.setWindowOpenHandler(() => ({ action: 'deny' }))
-    const guard = (e: Electron.Event, url: string) => {
+    const guard = (e: Electron.Event<{ url: string }>) => {
       try {
-        validate(url)
+        validate(e.url)
       } catch {
         e.preventDefault()
       }
@@ -97,27 +108,43 @@ export class PreviewBrowser {
     w.on('will-navigate', guard)
     w.on('will-redirect', guard)
     w.on('will-attach-webview', (e) => e.preventDefault())
-    w.on('did-start-loading', () => this.update())
-    w.on('did-stop-loading', () => this.update())
+    w.on('did-start-navigation', (e) => {
+      if (!e.isMainFrame || e.isSameDocument) return
+      this.pending = e.url
+      this.failed = undefined
+      this.update()
+    })
+    w.on('did-stop-loading', () => {
+      this.pending = ''
+      this.update()
+    })
     w.on('did-navigate-in-page', () => this.update())
-    w.on('did-navigate', () => this.update())
-    w.on('did-fail-load', (_e, code, desc, _url, main) => {
-      if (main && code !== -3) this.update(desc)
+    w.on('did-navigate', () => {
+      this.pending = ''
+      this.failed = undefined
+      this.update()
+    })
+    w.on('did-fail-load', (_e, code, desc, url, main) => {
+      if (!main || code === -3 || this.view !== v) return
+      this.failed = { url, message: desc || 'Page failed to load.' }
+      this.update()
     })
     w.on('render-process-gone', () => this.close())
     this.window.contentView.addChildView(v)
     this.bounds(this.rect)
     return w
   }
-  async action(action: BrowserAction, url?: string) {
+  async action(action: BrowserAction, url?: string): Promise<void> {
     if (action === 'go') {
       const target = validate(url || '')
       const w = this.view?.webContents || this.create()
       try {
         await w.loadURL(target)
       } catch (err) {
-        if (!w.isDestroyed() && !String(err).includes('ERR_ABORTED'))
-          throw Error('Cannot load this page. Check the address or local server.')
+        if (this.view?.webContents === w && !this.failed && !String(err).includes('ERR_ABORTED')) {
+          this.failed = { url: target, message: 'Check the address or local server.' }
+          this.update()
+        }
       }
       return
     }
@@ -131,6 +158,7 @@ export class PreviewBrowser {
         if (w.navigationHistory.canGoForward()) w.navigationHistory.goForward()
         break
       case 'reload':
+        if (this.failed) return this.action('go', this.failed.url)
         w.reload()
         break
       case 'stop':
@@ -142,6 +170,8 @@ export class PreviewBrowser {
   }
   close() {
     const v = this.view
+    this.failed = undefined
+    this.pending = ''
     this.view = undefined
     if (!v) return
     if (!this.window.isDestroyed()) this.window.contentView.removeChildView(v)

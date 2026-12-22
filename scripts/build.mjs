@@ -16,6 +16,7 @@ await copyFile('src/index.html', 'dist/index.html')
 const shared = { bundle: true, outdir: 'dist', logLevel: 'warning', target: 'es2023' }
 const node = { ...shared, platform: 'node', external: ['electron', '@anthropic-ai/claude-agent-sdk'] }
 await Promise.all([
+  build({ ...shared, entryPoints: ['src/buddy-worker.ts'], format: 'esm' }),
   build({
     ...node,
     entryPoints: ['src/main.ts', 'src/history-worker.ts', 'src/terminal.ts'],

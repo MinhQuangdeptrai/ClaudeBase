@@ -49,6 +49,7 @@ import './photos.css'
 import './panels.css'
 import { Panel, PanelButtons, usePanels } from './Panel'
 import { Models, Efforts, CommandList } from './Controls'
+import { Clawd } from './Clawd'
 import type { Catalog } from './catalog'
 
 const api = window.base
@@ -103,7 +104,10 @@ function App() {
   const [patch, setPatch] = useState('')
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
+  const [showClawd, setShowClawd] = useState(() => localStorage.getItem('clawd.hidden') !== 'true')
+  const [clawdAvailable, setClawdAvailable] = useState<boolean>()
   const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
+  const [checking, setChecking] = useState(false)
   const [git, setGit] = useState<Git>()
   const [mode, setMode] = useState<Run['mode']>('manual')
   const [highlight, highlightRow] = useState(0)
@@ -118,6 +122,9 @@ function App() {
   const c = open.get(cwd)
   const panels = usePanels(cwd, p?.roots || emptyRoots)
   const availableModel = p?.model || data.model || c?.info?.model || 'CLI default'
+  const capabilities = data.models.find((m) => m.id === availableModel)
+  const selectedEffort =
+    !capabilities?.locked && c?.effort && capabilities?.effort?.includes(c.effort) ? c.effort : undefined
   const typed = c?.draft || ''
   const suggestionsForSlash =
     !view && !dismissed && /^\/[\w:-]*$/.test(typed)
@@ -131,21 +138,25 @@ function App() {
       panels.open('Claude', name)
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
+  const checkEffort = view === 'Effort'
   useEffect(() => {
     if (!p) return
     let valid = true
     api
-      .catalog(cwd)
+      .catalog(cwd, checkEffort)
       .then((v) => {
         if (valid) setData(v)
       })
       .catch((e) => {
         if (valid) error(clean(e))
       })
+      .finally(() => {
+        if (valid) setChecking(false)
+      })
     return () => {
       valid = false
     }
-  }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model'])
+  }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model' || view === 'Effort', checkEffort])
   const running = [...cache.values()].filter(active)
   const busy = running.find((x) => x.cwd === cwd)
   const current = useRef(cwd)
@@ -325,7 +336,7 @@ function App() {
         prompt,
         imageIds: photos.map((f) => f.id),
         model: p!.model,
-        effort: x.effort,
+        effort: selectedEffort,
         ultracode: x.ultracode,
         mode,
       })
@@ -500,6 +511,7 @@ function App() {
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
   const sessionName = c?.title || 'New session'
   const toggle = (v: string) => {
+    if (v === 'Effort') setChecking(!data.initialized)
     setView(view === v ? '' : v)
   }
   const terminal = async () => {
@@ -550,6 +562,7 @@ function App() {
   )
   const composer = c && (
     <div className="compose">
+      {showClawd && <Clawd key={c.id} status={c.status} turn={c.turn} onAvailable={setClawdAvailable} />}
       <input
         ref={picker}
         hidden
@@ -692,7 +705,7 @@ function App() {
           onClick={() => toggle('Effort')}
         >
           {c.ultracode ? <Zap /> : <Gauge />}
-          {c.effort || 'Effort'}
+          {selectedEffort || 'Effort'}
           {c.ultracode ? ' · Ultra' : ''}
           <ChevronDown />
         </button>
@@ -1189,8 +1202,10 @@ function App() {
             {view === 'Model' && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
             {view === 'Effort' && c && (
               <Efforts
-                levels={data.models.find((m) => m.id === availableModel)?.effort}
-                effort={c.effort}
+                checking={checking}
+                levels={capabilities?.effort}
+                locked={capabilities?.locked}
+                effort={selectedEffort}
                 ultra={c.ultracode}
                 apply={(effort, ultra) => {
                   c.effort = effort
@@ -1218,6 +1233,20 @@ function App() {
                         </button>
                       ))}
                     </div>
+                    <button
+                      className="row"
+                      role="switch"
+                      aria-checked={showClawd}
+                      onClick={() => {
+                        localStorage.setItem('clawd.hidden', String(showClawd))
+                        setShowClawd(!showClawd)
+                      }}
+                    >
+                      Show Clawd above the prompt {showClawd && <Check />}
+                    </button>
+                    {showClawd && clawdAvailable === false && (
+                      <p>Clawd Buddy unavailable. See docs/CLAWD.md for the required local checkout.</p>
+                    )}
                     <button className="row" onClick={() => toggle('Model')}>
                       <span className="truncate">Model · {availableModel}</span>
                       <ChevronRight />

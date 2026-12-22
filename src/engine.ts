@@ -197,6 +197,41 @@ async function close(turn: Turn) {
   }
 }
 
+// Ask only for the installed CLI's model metadata. No user message, resume,
+// tools, external MCP configuration or persisted conversation.
+export async function inspectModels(cwd: string) {
+  const cli = await detect()
+  if (!cli.path || cli.error) return
+  const turn: Turn = { abort: new AbortController(), requests: new Map() }
+  const deadline = setTimeout(() => turn.abort.abort(), 8000)
+  async function* empty() {}
+  try {
+    turn.query = query({
+      prompt: empty(),
+      options: {
+        cwd,
+        pathToClaudeCodeExecutable: cli.path,
+        settingSources: ['user', 'project', 'local'],
+        extraArgs: { bare: null, 'disable-slash-commands': null },
+        strictMcpConfig: true,
+        tools: [],
+        persistSession: false,
+        promptSuggestions: false,
+        abortController: turn.abort,
+        spawnClaudeCodeProcess: (options) => launch(turn, options),
+      },
+    })
+    const { models } = await turn.query.initializationResult()
+    for await (const _ of turn.query) {
+      /* Drain the empty input stream before closing. */
+    }
+    return models
+  } finally {
+    clearTimeout(deadline)
+    await close(turn)
+  }
+}
+
 function describe(error: unknown) {
   const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 2000)
   if (/401|403|authentication|not logged in|invalid api key/i.test(message))

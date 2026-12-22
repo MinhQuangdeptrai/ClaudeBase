@@ -6,6 +6,7 @@ import {
   ChevronDown,
   FolderOpen,
   Globe,
+  House,
   GitCompare,
   Maximize2,
   Minimize2,
@@ -110,12 +111,13 @@ export function PanelButtons({
 function WebPanel({ visible }: { visible: boolean }) {
   const [state, set] = useState<BrowserState>({ url: '', back: false, forward: false, loading: false })
   const [address, edit] = useState('')
+  const [invalid, warn] = useState('')
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const off = window.base.onBrowser((s) => {
       set(s)
-      if (s.url && document.activeElement !== input.current) edit(s.url)
+      if (document.activeElement !== input.current) edit(s.url)
     })
     return () => {
       off()
@@ -123,7 +125,7 @@ function WebPanel({ visible }: { visible: boolean }) {
     }
   }, [])
   useLayoutEffect(() => {
-    if (!visible) {
+    if (!visible || invalid) {
       void window.base.browserBounds(null)
       return
     }
@@ -141,10 +143,23 @@ function WebPanel({ visible }: { visible: boolean }) {
       window.removeEventListener('resize', layout)
       void window.base.browserBounds(null)
     }
-  }, [visible])
+  }, [visible, invalid])
   function go(value: string) {
     input.current?.blur()
-    void window.base.browser('go', value)
+    warn('')
+    void window.base
+      .browser('go', value)
+      .catch(() => warn('Enter a valid HTTPS address or a local HTTP address.'))
+  }
+  function home() {
+    warn('')
+    edit('')
+    void window.base.browser('close')
+    input.current?.focus()
+  }
+  function navigate(action: 'back' | 'forward' | 'stop' | 'reload') {
+    warn('')
+    void window.base.browser(action)
   }
   return (
     <>
@@ -160,7 +175,7 @@ function WebPanel({ visible }: { visible: boolean }) {
           className="icon"
           title="Back"
           disabled={!state.back}
-          onClick={() => window.base.browser('back')}
+          onClick={() => navigate('back')}
         >
           <ArrowLeft />
         </button>
@@ -169,7 +184,7 @@ function WebPanel({ visible }: { visible: boolean }) {
           className="icon"
           title="Forward"
           disabled={!state.forward}
-          onClick={() => window.base.browser('forward')}
+          onClick={() => navigate('forward')}
         >
           <ArrowRight />
         </button>
@@ -178,9 +193,12 @@ function WebPanel({ visible }: { visible: boolean }) {
           className="icon"
           title={state.loading ? 'Stop' : 'Reload'}
           disabled={!state.url && !state.loading}
-          onClick={() => window.base.browser(state.loading ? 'stop' : 'reload')}
+          onClick={() => navigate(state.loading ? 'stop' : 'reload')}
         >
           {state.loading ? <X /> : <RefreshCw />}
+        </button>
+        <button type="button" className="icon" title="Browser home" onClick={home}>
+          <House />
         </button>
         <input
           ref={input}
@@ -188,35 +206,66 @@ function WebPanel({ visible }: { visible: boolean }) {
           placeholder="https:// or localhost:port"
           spellCheck={false}
           value={address}
-          onChange={(e) => edit(e.target.value)}
+          onChange={(e) => {
+            warn('')
+            edit(e.target.value)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              warn('')
+              edit(state.url)
+              e.currentTarget.blur()
+            }
+          }}
           onFocus={(e) => e.target.select()}
         />
         <button className="icon" title="Go">
           <ArrowUpRight />
         </button>
       </form>
-      {state.error && <small>{state.error}</small>}
-      <div ref={host} className="webhost">
-        {!state.url && (
-          <div>
+      <div ref={host} className="webhost" aria-busy={state.loading}>
+        {invalid || state.error ? (
+          <div role="alert">
             <Globe />
-            <h3>Preview a website</h3>
-            <p>Enter an HTTPS address or open a local development server.</p>
+            <h3>{invalid ? 'Check the address' : 'Could not load this page'}</h3>
+            <p>{invalid || state.error}</p>
+            {!invalid && <p>Check the address and make sure the server is running.</p>}
             <div>
-              {[3000, 5173, 8080].map((port) => (
-                <button
-                  key={port}
-                  onClick={() => {
-                    const target = 'localhost:' + port
-                    edit(target)
-                    go(target)
-                  }}
-                >
-                  localhost:{port}
-                </button>
-              ))}
+              {!invalid && <button onClick={() => go(state.url)}>Retry</button>}
+              <button
+                onClick={() => {
+                  warn('')
+                  input.current?.focus()
+                }}
+              >
+                Edit address
+              </button>
             </div>
           </div>
+        ) : state.loading ? (
+          <div role="status">Loading…</div>
+        ) : (
+          !state.url && (
+            <div>
+              <Globe />
+              <h3>Preview a website</h3>
+              <p>Enter an HTTPS address or open a local development server.</p>
+              <div>
+                {[3000, 5173, 8080].map((port) => (
+                  <button
+                    key={port}
+                    onClick={() => {
+                      const target = 'localhost:' + port
+                      edit(target)
+                      go(target)
+                    }}
+                  >
+                    localhost:{port}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
         )}
       </div>
     </>

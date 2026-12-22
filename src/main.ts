@@ -6,12 +6,13 @@ import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, stat
 import { readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
-import { Engine, detect } from './engine'
+import { Engine, detect, inspectModels } from './engine'
 import { Images } from './images'
 import { catalog } from './catalog'
 import { listFiles, previewFile } from './files'
 import { TerminalService } from './terminal'
 import { PreviewBrowser } from './browser'
+import { serveBuddy } from './buddy-source'
 import * as ws from './workspace'
 import type { API, Prefs } from './api'
 import type { RunEvent } from './shared'
@@ -146,7 +147,11 @@ function theme() {
   })
 }
 const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
-  catalog: (cwd) => catalog(cwd ? root(cwd) : ''),
+  catalog: (cwd, effort) =>
+    catalog(
+      cwd ? root(cwd) : '',
+      effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) ? inspectModels : undefined,
+    ),
   listFiles: (cwd, path) => listFiles(root(cwd), text(path, 32768)),
   previewFile: (cwd, path) => previewFile(root(cwd), text(path, 32768)),
   async browserBounds(b) {
@@ -417,6 +422,7 @@ else {
     win?.focus()
   })
   app.whenReady().then(() => {
+    serveBuddy()
     app.setAppUserModelId('ClaudeBase.Desktop')
     Menu.setApplicationMenu(null)
     try {

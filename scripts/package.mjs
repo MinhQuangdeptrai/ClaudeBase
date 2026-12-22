@@ -6,7 +6,7 @@ import { createPackage } from '@electron/asar'
 import { NtExecutable, NtExecutableResource } from 'pe-library'
 import { Data, Resource } from 'resedit'
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64.')
-const root = 'release/ClaudeBase-1.1',
+const root = 'release/ClaudeBase-1.2',
   resources = root + '/resources',
   stage = 'release/stage'
 const read = (p) => readFileSync(p, 'utf8')
@@ -35,8 +35,8 @@ for (const group of Resource.IconGroupEntry.fromEntries(res.entries))
     icons.icons.map((i) => i.data),
   )
 for (const v of Resource.VersionInfo.fromEntries(res.entries)) {
-  v.setFileVersion(1, 1, 0, 0, 1033)
-  v.setProductVersion(1, 1, 0, 0, 1033)
+  v.setFileVersion(1, 2, 0, 0, 1033)
+  v.setProductVersion(1, 2, 0, 0, 1033)
   v.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -83,7 +83,7 @@ writeFileSync(root + '/THIRD-PARTY.txt', notices)
 if (!process.env.NO_ZIP)
   execFileSync(
     'tar.exe',
-    ['-a', '-cf', resolve('release/ClaudeBase-1.1-win32-x64.zip'), '-C', 'release', 'ClaudeBase-1.1'],
+    ['-a', '-cf', resolve('release/ClaudeBase-1.2-win32-x64.zip'), '-C', 'release', 'ClaudeBase-1.2'],
     { stdio: 'inherit' },
   )
 console.log(resolve(root, 'ClaudeBase.exe'))

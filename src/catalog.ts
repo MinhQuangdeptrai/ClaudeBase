@@ -8,10 +8,12 @@ import { lstat, open, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { redact } from './redact.js'
+import type { Effort } from './shared'
 
 export interface Catalog {
+  initialized?: boolean
   model: string
-  models: { id: string; name: string; effort?: string[] }[]
+  models: { id: string; name: string; effort?: Effort[]; locked?: boolean }[]
   commands: { name: string; description: string; terminal: boolean }[]
   note?: string
 }
@@ -29,7 +31,8 @@ type Cached = {
   model: string
 }
 const live = new Map<string, Cached>()
-const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+const checking = new Map<string, Promise<ModelInfo[] | undefined>>()
+const levels: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 const families = ['opus', 'sonnet', 'haiku', 'fable']
 const clean = (value: unknown, limit = 240) =>
   typeof value === 'string'
@@ -69,7 +72,7 @@ export function rememberCatalog(cwd: string, meta: Metadata) {
       supportsEffort: m.supportsEffort,
       supportedEffortLevels: m.supportedEffortLevels?.filter((e) => levels.includes(e)),
     }))
-    state.commands.clear()
+    if (meta.commands) state.commands.clear()
   }
   if (meta.model) state.model = modelId(meta.model)
   if (meta.terminal) state.terminal = new Set(meta.terminal.map(commandName))
@@ -104,12 +107,12 @@ function models(settings: Settings, state?: Cached): Pick<Catalog, 'model' | 'mo
     const id = modelId(env('ANTHROPIC_DEFAULT_' + alias.toUpperCase() + '_MODEL'))
     if (id) resolved.set(alias, id)
   }
-  function add(raw: unknown, label?: unknown, effort?: string[]) {
+  function add(raw: unknown, label?: unknown) {
     const key = modelId(raw)
     const id = resolved.get(key) || key
     if (!id || id === 'default') return
     const old = rows.get(id)
-    rows.set(id, { id, name: clean(label, 180) || old?.name || id, effort: effort ?? old?.effort })
+    rows.set(id, { id, name: clean(label, 180) || old?.name || id })
   }
   const requested =
     modelId(env('ANTHROPIC_MODEL')) || modelId(settings.model) || modelId(env('ANTHROPIC_DEFAULT_MODEL'))
@@ -118,25 +121,47 @@ function models(settings: Settings, state?: Cached): Pick<Catalog, 'model' | 'mo
   if (!settings.modelPicker?.replaceBuiltInOptions) {
     for (const m of state?.models ?? []) {
       const id = resolved.get(m.value) || m.resolvedModel || m.value
-      add(id, m.displayName, m.supportsEffort === false ? [] : m.supportedEffortLevels)
+      add(id, m.displayName)
     }
     for (const alias of families) {
       const key = 'ANTHROPIC_DEFAULT_' + alias.toUpperCase() + '_MODEL'
-      const caps = env(key + '_SUPPORTED_CAPABILITIES')
-        ?.split(',')
-        .map((s) => s.trim())
-      const effort = caps
-        ? levels.filter((level) =>
-            caps.includes(level === 'xhigh' || level === 'max' ? level + '_effort' : 'effort'),
-          )
-        : undefined
-      if (resolved.has(alias) || !state?.models.length) add(alias, env(key + '_NAME'), effort)
+      if (resolved.has(alias) || !state?.models.length) add(alias, env(key + '_NAME'))
     }
     add(env('ANTHROPIC_CUSTOM_MODEL_OPTION'), env('ANTHROPIC_CUSTOM_MODEL_OPTION_NAME'))
     for (const id of settings.availableModels ?? []) add(id)
     add(state?.model)
   }
   for (const row of settings.modelPicker?.options ?? []) add(row.model, row.label)
+  const pins = [
+    ...families.map((a) => 'ANTHROPIC_DEFAULT_' + a.toUpperCase() + '_MODEL'),
+    'ANTHROPIC_CUSTOM_MODEL_OPTION',
+  ]
+  for (const row of rows.values()) {
+    // Match resolved IDs, never transfer a previous alias's metadata to a new deployment.
+    const live = state?.models.find(
+      (m) =>
+        (m.resolvedModel || m.value) === row.id &&
+        (m.supportsEffort === false || m.supportedEffortLevels !== undefined),
+    )
+    const pin = pins.find((key) => env(key) === row.id && env(key + '_SUPPORTED_CAPABILITIES') !== undefined)
+    const caps = pin
+      ? env(pin + '_SUPPORTED_CAPABILITIES')
+          ?.split(',')
+          .map((s) => s.trim())
+      : undefined
+    const reported = live?.supportsEffort === false ? [] : live?.supportedEffortLevels
+    const cap = settings.modelSettings?.[row.id]?.maxEffortLevel ?? settings.maxEffortLevel
+    if (reported || caps)
+      row.effort = levels.filter(
+        (level, index) =>
+          (!reported || reported.includes(level)) &&
+          (!caps ||
+            (caps.includes('effort') &&
+              ((level !== 'xhigh' && level !== 'max') || caps.includes(level + '_effort')))) &&
+          (!cap || index <= levels.indexOf(cap)),
+      )
+    if (settings.lockedEffortLevel) row.locked = true
+  }
   return { model, models: [...rows.values()] }
 }
 
@@ -224,7 +249,10 @@ async function localSkills(dir: string) {
   return result
 }
 
-export async function catalog(cwd: string): Promise<Catalog> {
+export async function catalog(
+  cwd: string,
+  inspect?: (cwd: string) => Promise<ModelInfo[] | undefined>,
+): Promise<Catalog> {
   let settings: Settings = {}
   let note = ''
   try {
@@ -232,6 +260,16 @@ export async function catalog(cwd: string): Promise<Catalog> {
     settings = resolved.effective
   } catch {
     note = 'Could not read Claude Code settings. '
+  }
+  if (inspect && !live.get(cwd)?.models.length) {
+    const pending =
+      checking.get(cwd) ??
+      inspect(cwd)
+        .catch(() => undefined)
+        .finally(() => checking.delete(cwd))
+    checking.set(cwd, pending)
+    const rows = await pending
+    if (rows?.length && !live.get(cwd)?.models.length) rememberCatalog(cwd, { models: rows })
   }
   const state = live.get(cwd)
   const commands = new Map<string, Catalog['commands'][number]>()
@@ -257,5 +295,10 @@ export async function catalog(cwd: string): Promise<Catalog> {
       for (const [name, description] of [...group].sort(([a], [b]) => a.localeCompare(b)))
         add(name, description, Object.hasOwn(consoleCommands, name))
   }
-  return { ...models(settings, state), commands: [...commands.values()], note: note || undefined }
+  return {
+    ...models(settings, state),
+    initialized: !!state?.models.length,
+    commands: [...commands.values()],
+    note: note || undefined,
+  }
 }

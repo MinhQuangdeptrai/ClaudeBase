@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import sharp from 'sharp'
 import { mkdir, readdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { strict as assert } from 'node:assert'
@@ -26,8 +27,14 @@ let write: string | undefined = join(cwd, 'hello.txt'),
   restored = false
 const image = await sharp('src/mark.svg').png().toBuffer()
 let received = 0
+let modelRequests = 0
+let retry = false
 const server = createServer(async (req, res) => {
-  if (req.url === '/preview') {
+  if (req.url === '/retry' && !retry) {
+    res.destroy()
+    return
+  }
+  if (req.url === '/preview' || req.url === '/retry') {
     res.writeHead(200, { 'Content-Type': 'text/html' })
     res.end('<title>Isolated preview</title><h1>Local preview</h1>')
     return
@@ -37,6 +44,7 @@ const server = createServer(async (req, res) => {
     return
   }
   let body = ''
+  modelRequests++
   for await (const chunk of req) body += chunk
   const payload = JSON.parse(body)
   if (!payload.stream) {
@@ -62,12 +70,17 @@ Object.assign(env, {
   CLAUDE_CONFIG_DIR: cfg,
   ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + addr.port,
   ANTHROPIC_API_KEY: 'local-fixture',
+  ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
+  ANTHROPIC_DEFAULT_SONNET_MODEL_SUPPORTED_CAPABILITIES: 'effort,xhigh_effort',
+  ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-8',
+  ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES: 'effort,xhigh_effort',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   DISABLE_AUTOUPDATER: '1',
   DISABLE_TELEMETRY: '1',
   NO_PROXY: '127.0.0.1',
 })
 const exe = process.argv[2] ? resolve(process.argv[2]) : resolve('node_modules/electron/dist/electron.exe')
+if (process.env.CLAUDEBASE_NO_BUDDY === '1') env.LOCALAPPDATA = tmp
 let app: ElectronApplication | undefined
 const issues: string[] = []
 async function launch() {
@@ -140,11 +153,61 @@ try {
   await w.locator('textarea').press('Tab')
   assert.equal((await w.locator('textarea').inputValue()).trim(), '/compact')
   await w.locator('textarea').fill('')
+  const buddy =
+    existsSync('.reference/clawd-buddy/hooks/register.js') && process.env.CLAUDEBASE_NO_BUDDY !== '1'
+  const mascot = w.locator('.compose .clawd img')
+  if (buddy) {
+    await mascot.waitFor({ timeout: 4500 })
+    const pic = await mascot.boundingBox()
+    const box = await w.locator('.compose').boundingBox()
+    assert(
+      pic && box && Math.abs(pic.y + pic.height - box.y) <= 1.5 && box.x + box.width - pic.x - pic.width < 20,
+    )
+    const frame = await mascot.getAttribute('src')
+    await mascot.click()
+    await w.waitForFunction(
+      (src) => document.querySelector('.clawd img')?.getAttribute('src') !== src,
+      frame,
+      { timeout: 1000 },
+    )
+  }
+  await w.getByTitle('Effort and Ultracode').click()
+  await w.getByRole('slider', { name: 'Effort level' }).waitFor({ timeout: 12000 })
+  assert.equal(modelRequests, 0)
+  await w.keyboard.press('Escape')
+  await w.getByTitle('Model', { exact: true }).click()
+  await w.getByPlaceholder('Filter or enter an exact model ID').fill('unknown-effort-model')
+  await w.getByText('Use ID').click()
+  await w.getByTitle('Effort and Ultracode').click()
+  await w.getByText(/No levels reported/).waitFor()
+  assert.equal(await w.getByRole('slider').count(), 0)
+  await w.keyboard.press('Escape')
   await w.getByTitle('Model', { exact: true }).click()
   await w.getByPlaceholder('Filter or enter an exact model ID').fill('claude-sonnet-4-6')
   await w.getByText('Use ID').click()
   await w.getByTitle('Effort and Ultracode').click()
-  await w.getByText('high', { exact: true }).click()
+  const slider = w.getByRole('slider', { name: 'Effort level' })
+  assert.equal(await slider.getAttribute('max'), '3')
+  assert(await w.getByText('On', { exact: true }).isDisabled())
+  await w.keyboard.press('Escape')
+  await w.getByTitle('Model', { exact: true }).click()
+  await w.getByPlaceholder('Filter or enter an exact model ID').fill('claude-opus-4-8')
+  await w.getByText('Use ID').click()
+  await w.getByTitle('Effort and Ultracode').click()
+  const track = await slider.boundingBox()
+  assert(track)
+  assert.equal(await slider.getAttribute('max'), '4')
+  assert.equal(await w.locator('[role=dialog] .clawd').count(), 0)
+  await slider.click({ position: { x: track.width / 2, y: track.height / 2 } })
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
+  await w.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+  await w.mouse.down()
+  await w.mouse.move(track.x + track.width - 8, track.y + track.height / 2, { steps: 10 })
+  await w.mouse.up()
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'xhigh')
+  await slider.press('ArrowLeft')
+  assert.equal(await w.locator('.effortControl output').textContent(), 'high')
+  await w.locator('[role=dialog]').screenshot({ path: '.test/effort.png' })
   await w.getByText('On', { exact: true }).click()
   await w.getByText('Apply to session').click()
   await w.locator('.ultra').waitFor()
@@ -179,11 +242,28 @@ try {
   await w.locator('textarea').fill('first-turn · Hello from 東京')
   await w.locator('textarea').press('Enter')
   await w.getByText('Allow once').waitFor()
+  if (buddy) {
+    await w
+      .locator('.clawd span')
+      .filter({ hasText: /Editing.*hello.txt/ })
+      .waitFor({ timeout: 3000 })
+    await w
+      .locator('.clawd span')
+      .filter({ hasText: /Thinking/ })
+      .waitFor({ timeout: 5000 })
+    await w.waitForTimeout(2200)
+  }
   await w.screenshot({ path: '.test/approval.png' })
   assert.equal(received, 3)
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 3)
   await w.getByText('Allow once').click()
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
+  if (buddy)
+    await w.waitForFunction(
+      () => document.querySelector<HTMLImageElement>('.clawd img')?.naturalWidth === 100,
+      undefined,
+      { timeout: 3000 },
+    )
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 0)
   assert.equal(await readFile(join(cwd, 'hello.txt'), 'utf8'), 'Hello 東京')
   await w.locator('.changes').click()
@@ -202,12 +282,33 @@ try {
   await w.screenshot({ path: '.test/files.png' })
   await openTab('Browser')
   const address = w.getByLabel('Website address')
-  await address.fill('http://127.0.0.1:' + addr.port + '/preview')
+  const origin = 'http://127.0.0.1:' + addr.port
+  await address.fill('file:///C:/Windows/win.ini')
+  await address.press('Enter')
+  await w.getByText('Check the address', { exact: true }).waitFor()
+  await address.fill('127.0.0.1:' + addr.port + '/retry')
+  await address.press('Enter')
+  await w.getByText('Could not load this page').waitFor({ timeout: 6000 })
+  const visible = () =>
+    app!.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].contentView.children[0]?.getVisible(),
+    )
+  await w.waitForTimeout(300)
+  assert.equal(await visible(), false)
+  await w.locator('.toolpanel').screenshot({ path: '.test/browser-error.png' })
+  retry = true
+  await w.getByRole('button', { name: 'Retry', exact: true }).click()
+  await w.getByText('Could not load this page').waitFor({ state: 'hidden' })
+  await w.waitForFunction(() => document.querySelector('.webhost')?.getAttribute('aria-busy') === 'false')
+  assert(await visible(), 'Retry reveals native page')
+  await address.fill(origin + '/preview')
   await address.press('Enter')
   let verified = false
   for (let i = 0; i < 60 && !verified; i++) {
     verified = await app!.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents().find((w) => w.getTitle() === 'Isolated preview')
+      const wc = webContents
+        .getAllWebContents()
+        .find((w) => w.getTitle() === 'Isolated preview' && w.getURL().endsWith('/preview'))
       if (!wc) return false
       return wc.executeJavaScript(
         "typeof window.base==='undefined'&&typeof require==='undefined'&&document.body.innerText.includes('Local preview')",
@@ -216,6 +317,31 @@ try {
     if (!verified) await w.waitForTimeout(100)
   }
   assert(verified, 'isolated local browser')
+  const webbox = await w.locator('.webhost').boundingBox()
+  const bounds = await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children[0].getBounds(),
+  )
+  assert(
+    webbox &&
+      Math.abs(bounds.x - webbox.x) < 2 &&
+      Math.abs(bounds.y - webbox.y) < 2 &&
+      Math.abs(bounds.height - webbox.height) < 2,
+  )
+  await w.getByTitle('Back', { exact: true }).click()
+  await w.waitForFunction(() =>
+    document.querySelector<HTMLInputElement>('.webbar input')?.value.endsWith('/retry'),
+  )
+  await w.getByTitle('Forward', { exact: true }).click()
+  await w.waitForFunction(() =>
+    document.querySelector<HTMLInputElement>('.webbar input')?.value.endsWith('/preview'),
+  )
+  await w.getByTitle('Expand panel').click()
+  await w.getByTitle('Restore panel').click()
+  await w.getByTitle('Effort and Ultracode').click()
+  assert.equal(await visible(), false)
+  await w.keyboard.press('Escape')
+  await w.locator('[role=dialog]').waitFor({ state: 'hidden' })
+  assert(await visible())
   assert(
     await w.evaluate(() =>
       window.base.browser('go', 'file:///C:/Windows/win.ini').then(
@@ -224,7 +350,35 @@ try {
       ),
     ),
   )
+  await w.getByTitle('Browser home').click()
+  await w.getByText('Preview a website').waitFor()
+  assert.equal(await address.inputValue(), '')
+  if (process.env.CLAUDEBASE_HTTPS_TEST === '1') {
+    await address.fill('example.com')
+    await address.press('Enter')
+    await w.waitForFunction(
+      () =>
+        document.querySelector<HTMLInputElement>('.webbar input')?.value === 'https://example.com/' &&
+        document.querySelector('.webhost')?.getAttribute('aria-busy') === 'false',
+    )
+    assert(await visible())
+    assert(
+      await app!.evaluate(({ webContents }) =>
+        webContents.getAllWebContents().some((c) => c.getTitle() === 'Example Domain'),
+      ),
+    )
+    console.log('PASS HTTPS example.com')
+  } else {
+    await address.fill(origin + '/preview')
+    await address.press('Enter')
+    await w.waitForFunction(
+      () =>
+        document.querySelector<HTMLInputElement>('.webbar input')?.value.endsWith('/preview') &&
+        document.querySelector('.webhost')?.getAttribute('aria-busy') === 'false',
+    )
+  }
   await openTab('Terminal')
+  assert.equal(await visible(), false)
   await w.locator('.xterm-rows').filter({ hasText: 'PS ' }).waitFor({ timeout: 12000 })
   await w.locator('.xterm-screen').click()
   await w.keyboard.type('Write-Output (100 + 23)')
@@ -279,8 +433,21 @@ try {
   assert(waiting)
   await w.getByTitle('Stop turn (Esc)').click()
   await w.getByText(/Turn interrupted/).waitFor()
+  if (buddy) await w.locator('.clawd span').waitFor({ state: 'hidden' })
   await w.locator('aside .new').click()
   await w.locator('aside footer button').first().click()
+  if (buddy) {
+    const toggle = w.getByRole('switch', { name: /Show Clawd/ })
+    const mascot = w.locator('.compose .clawd img')
+    await mascot.waitFor()
+    await toggle.click()
+    await mascot.waitFor({ state: 'hidden' })
+    await toggle.click()
+    await mascot.waitFor()
+  } else if (process.env.CLAUDEBASE_NO_BUDDY === '1') {
+    await w.getByText(/Clawd Buddy unavailable/).waitFor()
+    assert.equal(await w.locator('.clawd').count(), 0)
+  }
   await w.getByText('light', { exact: true }).click()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 650))
   await w.locator('.app.light').waitFor()
