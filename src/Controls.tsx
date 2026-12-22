@@ -44,6 +44,9 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
 }
 export function Efforts({
   checking,
+  adaptive,
+  thinking,
+  think,
   levels,
   locked,
   effort,
@@ -51,21 +54,24 @@ export function Efforts({
   apply,
 }: {
   checking: boolean
+  adaptive?: boolean
+  thinking?: 'adaptive' | 'disabled'
+  think: (mode?: 'adaptive' | 'disabled') => void
   levels?: Effort[]
   locked?: boolean
   effort?: Effort
   ultra?: boolean
   apply: (v?: Effort, u?: boolean) => void
 }) {
-  const [e, set] = useState(effort)
-  const [u, toggle] = useState(ultra)
+  const set = (v?: Effort) => apply(v, ultra)
   const stops = [undefined, ...((!locked && levels) || [])]
-  const index = Math.max(0, stops.indexOf(e))
+  const index = Math.max(0, stops.indexOf(effort))
   const label = stops[index] ?? 'Default'
   const max = stops.length - 1
   return (
     <>
       <section className="effortControl">
+        <small>Effort</small>
         <output htmlFor="effortLevel">{locked ? 'Managed by Claude Code' : label}</output>
         {!checking && max > 0 ? (
           <div className="effortScale">
@@ -109,29 +115,37 @@ export function Efforts({
           </p>
         )}
       </section>
-      <div className="caption">
-        <Zap />
-        Ultracode
-      </div>
-      <div className="choices">
-        {([undefined, true, false] as const).map((v) => (
-          <button
-            key={String(v)}
-            disabled={v === true && (checking || (!!levels && !levels.includes('xhigh')))}
-            className={u === v ? 'selected' : ''}
-            onClick={() => toggle(v)}
+      {adaptive && (
+        <label className="thinkingLine">
+          Thinking
+          <select
+            aria-label="Thinking"
+            value={thinking || ''}
+            onChange={(ev) => think((ev.target.value || undefined) as typeof thinking)}
           >
-            {v === undefined ? 'Default' : v ? 'On' : 'Off'}
-          </button>
-        ))}
+            <option value="">Default</option>
+            <option value="adaptive">Adaptive</option>
+            <option value="disabled">Off</option>
+          </select>
+        </label>
+      )}
+      <div
+        className="ultraLine"
+        title="Applies to the next turn. Requires workflows and xhigh support. May increase token usage."
+      >
+        <Zap /> Ultracode
+        <button className="reset" onClick={() => apply(effort, undefined)} disabled={ultra === undefined}>
+          {ultra === undefined ? 'Default' : 'Reset'}
+        </button>
+        <button
+          role="switch"
+          aria-label="Ultracode"
+          aria-checked={!!ultra}
+          className="switch"
+          disabled={checking || (!ultra && !levels?.includes('xhigh'))}
+          onClick={() => apply(effort, !ultra)}
+        />
       </div>
-      <p>
-        Ultracode lets Claude Code use dynamic workflows. It requires workflows and a model supporting xhigh.
-        It can increase token usage.
-      </p>
-      <button className="primary" disabled={checking} onClick={() => apply(stops[index], u)}>
-        Apply to session
-      </button>
     </>
   )
 }

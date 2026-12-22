@@ -383,7 +383,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     const { cwd, id, mode, prompt, resume } = r
     check(
       !quitting &&
-        ['manual', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions'].includes(mode) &&
+        ['manual', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions', 'auto'].includes(mode) &&
         typeof resume === 'boolean' &&
         (text(prompt, 200000).trim() || r.imageIds?.length),
     )
@@ -392,6 +392,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
       check(grant?.id === id && grant.cwd === cwd, 'Confirm full access for this session first.')
     check(r.effort === undefined || ['low', 'medium', 'high', 'xhigh', 'max'].includes(r.effort))
     check(r.ultracode === undefined || typeof r.ultracode === 'boolean')
+    check(r.thinking === undefined || r.thinking === 'adaptive' || r.thinking === 'disabled')
     check(!starting.has(uuid(id)), 'Session busy.')
     starting.add(id)
     let reserved = false
@@ -422,6 +423,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
         model: r.model,
         images: blocks,
         effort: r.effort,
+        thinking: r.thinking,
         ultracode: r.ultracode,
       })
     } catch (err) {

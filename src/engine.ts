@@ -315,6 +315,7 @@ export class Engine {
           permissionMode: r.mode === 'manual' ? 'default' : r.mode,
           ...(r.mode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
           ...(r.effort ? { effort: r.effort } : {}),
+          ...(r.thinking ? { thinking: { type: r.thinking } } : {}),
           ...(r.ultracode !== undefined
             ? { settings: { ultracode: r.ultracode }, settingsDelivery: 'initialize' as const }
             : {}),
@@ -385,8 +386,12 @@ export class Engine {
               notice('Claude Code compacted the context.')
               break
             case 'status':
+              if (m.permissionMode) send({ type: 'permission', value: m.permissionMode })
               if (m.status === 'compacting') notice('Compacting context…')
               if (m.compact_result === 'failed') notice(m.compact_error || 'Compaction failed.')
+              break
+            case 'session_state_changed':
+              send({ type: 'waiting', value: m.state === 'requires_action' })
               break
             case 'local_command_output':
               notice(m.content)

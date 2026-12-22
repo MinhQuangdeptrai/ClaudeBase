@@ -1,0 +1,287 @@
+.app {
+  --purple: light-dark(#7b3abd, #bd8bff);
+  --hairline: color-mix(in srgb, var(--line), transparent 30%);
+}
+.emptyChat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+}
+.emptyChat h1 {
+  font-size: 29px;
+  margin: 6px auto 22px;
+}
+.emptyChat .hero {
+  height: 95px;
+}
+.dock,
+.inner {
+  width: min(864px, calc(100% - 36px));
+}
+.dock {
+  flex: none;
+  position: relative;
+  padding: 2px 0 0;
+  z-index: 1;
+}
+.compose {
+  border-radius: 13px;
+  box-shadow: none;
+  padding: 12px 11px 9px;
+}
+.dock .compose:has(.clawd) {
+  margin-top: 29px;
+}
+.compose textarea {
+  display: block;
+  min-height: 27px;
+  max-height: 136px;
+  padding: 2px 4px;
+  line-height: 22px;
+  font-size: 14px;
+  overflow-y: auto;
+}
+.compose footer {
+  flex-wrap: nowrap;
+  margin-top: 9px;
+  gap: 3px;
+}
+.dock .compose footer .send {
+  margin: 0 0 0 4px;
+  width: 31px;
+  height: 30px;
+  border-radius: 8px;
+}
+.dock .compose footer button[title='Model'] {
+  margin: 0;
+  max-width: min(32cqw, 245px);
+}
+.compose footer button[title='Effort and Ultracode'] {
+  flex: none;
+}
+.compose footer button:not(.icon, .send) {
+  padding: 7px 8px;
+}
+.composerMeta {
+  display: flex;
+  align-items: center;
+  height: 33px;
+  gap: 5px;
+}
+.composerMeta button {
+  font-size: 11.5px;
+  gap: 6px;
+  padding: 5px;
+  max-width: 46%;
+  overflow: hidden;
+}
+.composerMeta svg {
+  width: 14px;
+  height: 14px;
+}
+.composerMeta .lucide-chevron-down {
+  width: 11px;
+}
+.composerMeta button[title='Permission mode'] {
+  flex: none;
+  max-width: 52%;
+}
+.status {
+  height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.tokens {
+  padding: 0 12px;
+  cursor: help;
+  color: var(--sub);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tokens i {
+  height: 12px;
+  border-left: 1px solid var(--line);
+}
+.pickerMenu {
+  position: absolute;
+  z-index: 5;
+  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line), var(--dim) 22%);
+  padding: 8px;
+  max-height: 54vh;
+  overflow: auto;
+  box-shadow: 0 7px 26px #0003;
+}
+.permissionMenu {
+  left: 0;
+  bottom: 34px;
+  width: min(340px, 100%);
+}
+.permissionMenu p {
+  display: none;
+}
+.permissionMenu .option {
+  padding: 8px;
+  gap: 4px;
+}
+.permissionMenu small {
+  white-space: normal;
+  line-height: 1.4;
+  text-align: left;
+}
+.effortMenu {
+  bottom: 83px;
+  right: 26px;
+  width: min(302px, calc(100% - 26px));
+  padding: 12px 14px;
+}
+.effortMenu.enabled {
+  --brand: var(--purple);
+}
+.effortControl {
+  margin: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+.effortControl small,
+.effortControl p {
+  font-size: 11px;
+  color: var(--sub);
+  line-height: 1.5;
+}
+.effortControl output {
+  color: var(--text);
+  font-size: 15px;
+  margin-top: 3px;
+}
+.effortScale {
+  margin: 4px 15px 8px;
+}
+.effortTrack {
+  height: 6px;
+  top: 9px;
+}
+.effortTrack button {
+  font-size: 10.5px;
+  padding: 4px 0;
+  top: 16px;
+}
+.effortTrack button::before {
+  top: -17px;
+}
+.effortScale input[type='range'] {
+  width: 100%;
+}
+.effortScale input::-webkit-slider-thumb {
+  background: var(--text);
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+.ultraLine,
+.thinkingLine {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.thinkingLine {
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--over);
+  border: 1px solid var(--line);
+  padding: 4px;
+  border-radius: 6px;
+}
+.ultraLine svg,
+.ultra,
+.enabled .ultraLine {
+  color: var(--purple);
+}
+.ultraLine .reset {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 3px 6px;
+}
+.switch {
+  height: 19px;
+  width: 33px;
+  padding: 3px;
+  border-radius: 20px;
+  background: var(--dim);
+  flex: none;
+  margin-left: 3px;
+}
+.switch::before {
+  content: '';
+  width: 13px;
+  height: 13px;
+  background: white;
+  border-radius: 100%;
+  box-shadow: 0 1px 3px #0002;
+}
+.switch[aria-checked='true'] {
+  background: var(--purple);
+  justify-content: flex-end;
+}
+.switch:hover:not(:disabled) {
+  background: var(--sub);
+}
+.switch[aria-checked='true']:hover:not(:disabled) {
+  background: var(--purple);
+}
+.working {
+  color: var(--brand);
+  height: 22px;
+  gap: 6px;
+}
+.working.ultra {
+  color: var(--purple);
+}
+.pulse {
+  font-size: 18px;
+  animation: breathe 1.45s ease-in-out infinite;
+  display: inline-block;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+@container (max-width:480px) {
+  .dock,
+  .inner {
+    width: calc(100% - 20px);
+  }
+  .dock .compose footer button.icon {
+    padding: 4px;
+  }
+  .compose footer {
+    gap: 1px;
+  }
+  .dock .compose footer button[title='Model'] {
+    max-width: 24cqw;
+  }
+  .compose footer button[title='Effort and Ultracode'] svg {
+    display: none;
+  }
+}

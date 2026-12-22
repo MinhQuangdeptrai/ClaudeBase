@@ -1,0 +1,64 @@
+import { useState, useEffect } from 'react'
+import type { Chat } from './state'
+import type { Usage } from './shared'
+export function Progress({ chat }: { chat: Chat }) {
+  const [now, tick] = useState(Date.now)
+  const paused = chat.approvals.length > 0 || chat.status === 'stopping' || chat.waiting
+  const start = chat.turn?.started
+  useEffect(() => {
+    if (paused || !start) return
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [paused, start])
+  const tool = chat.turn?.tool
+  const phase =
+    chat.status === 'stopping'
+      ? 'Stopping…'
+      : paused
+        ? chat.approvals[0]?.tool === 'AskUserQuestion'
+          ? 'Waiting for your answer'
+          : 'Waiting for permission'
+        : !start
+          ? 'Starting Claude Code'
+          : chat.partial
+            ? 'Responding'
+            : tool
+              ? tool.name.startsWith('mcp__')
+                ? 'Using MCP'
+                : tool.name
+              : 'Processing'
+  return (
+    <div className={'working ' + (chat.confirmedUltra ? 'ultra' : '')}>
+      {!paused && (
+        <span className="pulse" aria-hidden="true">
+          ✳
+        </span>
+      )}
+      <span className="truncate">{phase}</span>
+      {start && !paused && <small>{Math.max(0, Math.floor((now - start) / 1000))}s</small>}
+    </div>
+  )
+}
+const concise = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+const fmt = (n?: number) => (n === undefined ? '—' : concise.format(n).toLowerCase())
+export function usageDetail(total?: Usage) {
+  return (
+    (['input', 'output', 'cacheRead', 'cacheWrite'] as const)
+      .map(
+        (k, i) =>
+          ['Input', 'Output', 'Cache read', 'Cache write'][i] +
+          ' · ' +
+          (total?.[k]?.toLocaleString() ?? 'Unavailable'),
+      )
+      .join('\n') +
+    '\nCLI cost since opening · ' +
+    (total?.cost != null ? '$' + total.cost.toFixed(5) : 'Unavailable')
+  )
+}
+export function Tokens({ total }: { total?: Usage }) {
+  return (
+    <span className="tokens" title={usageDetail(total)} aria-label="Session token usage">
+      ↓ {fmt(total?.input)} <i /> ↑ {fmt(total?.output)}
+    </span>
+  )
+}

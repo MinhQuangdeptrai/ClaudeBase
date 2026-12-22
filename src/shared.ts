@@ -50,7 +50,8 @@ export interface Run {
   resume: boolean
   prompt: string
   model: string
-  mode: 'manual' | 'plan' | 'acceptEdits' | 'bypassPermissions' | 'dontAsk'
+  mode: 'manual' | 'plan' | 'acceptEdits' | 'bypassPermissions' | 'dontAsk' | 'auto'
+  thinking?: 'adaptive' | 'disabled'
   effort?: Effort
   ultracode?: boolean
   images?: { media_type: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; data: string }[]
@@ -72,6 +73,8 @@ export interface Approval {
   reason?: string
 }
 export type EventData =
+  | { type: 'waiting'; value: boolean }
+  | { type: 'permission'; value: string }
   | { type: 'entry'; entry: Entry }
   | { type: 'delta'; text: string }
   | { type: 'approval'; approval: Approval }

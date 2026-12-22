@@ -47,6 +47,8 @@ import type { Run, Session, Git } from './shared'
 import './style.css'
 import './photos.css'
 import './panels.css'
+import './compact.css'
+import { Progress, Tokens } from './Processing'
 import { Panel, PanelButtons, usePanels } from './Panel'
 import { Models, Efforts, CommandList } from './Controls'
 import { Clawd } from './Clawd'
@@ -62,6 +64,7 @@ const modeNames = {
   acceptEdits: 'Accept edits',
   dontAsk: 'Deny prompts',
   bypassPermissions: 'Full access',
+  auto: 'Auto',
 }
 const suggestions = [
   [
@@ -165,6 +168,27 @@ function App() {
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
   const checkEffort = view === 'Effort'
+  const floating = checkEffort || view === 'Permissions'
+  const effective = c && active(c) ? c.info?.permission : undefined
+  const label = effective === 'default' ? 'manual' : effective || mode
+  const shortModel = availableModel
+    .split('/')
+    .at(-1)!
+    .replace(/^claude-/, '')
+    .replace(/-\d{4,8}$/, '')
+  useEffect(() => {
+    if (!floating) return
+    function dismissPanel(e: Event) {
+      if (e.target instanceof Element && e.target.closest('.pickerMenu,[data-trigger]')) return
+      setView('')
+    }
+    document.addEventListener('pointerdown', dismissPanel, true)
+    window.addEventListener('blur', dismissPanel)
+    return () => {
+      document.removeEventListener('pointerdown', dismissPanel, true)
+      window.removeEventListener('blur', dismissPanel)
+    }
+  }, [floating])
   useEffect(() => {
     if (!p) return
     let valid = true
@@ -345,6 +369,7 @@ function App() {
     x.photos = []
     if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
     x.status = 'running'
+    x.info = undefined
     x.usage = undefined
     x.draft = ''
     x.files = []
@@ -367,6 +392,7 @@ function App() {
         imageIds: photos.map((f) => f.id),
         model: p!.model,
         effort: selectedEffort,
+        thinking: capabilities?.adaptive ? x.thinking : undefined,
         ultracode: x.ultracode,
         mode,
       })
@@ -404,8 +430,10 @@ function App() {
     const off = api.onEvent((e) => {
       const x = cache.get(e.id)
       if (!x) return
+      const firstDelta = e.type === 'delta' && !x.partial
       receive(x, e)
       if (e.type === 'delta') {
+        if (firstDelta) paint()
         x.streamChanged?.()
         return
       }
@@ -535,7 +563,7 @@ function App() {
   useLayoutEffect(() => {
     if (area.current) {
       area.current.style.height = 'auto'
-      area.current.style.height = Math.min(170, area.current.scrollHeight) + 'px'
+      area.current.style.height = Math.min(136, area.current.scrollHeight) + 'px'
     }
   }, [c, typed, c?.status, panels.active, panels.width, sidebar])
   if (!p) return null
@@ -604,186 +632,271 @@ function App() {
     </>
   )
   const composer = c && (
-    <div className="compose">
-      {showClawd && <Clawd key={c.id} status={c.status} turn={c.turn} onAvailable={setClawdAvailable} />}
-      <input
-        ref={picker}
-        hidden
-        type="file"
-        aria-label="Select images"
-        accept="image/png,image/jpeg,image/gif,image/webp"
-        multiple
-        onChange={(e) => {
-          void add(Array.from(e.target.files || []))
-          e.target.value = ''
-        }}
-      />
-      {(c.photos.length > 0 || c.staging > 0) && (
-        <div className="photos">
-          {c.photos.map((f) => (
-            <div key={f.id}>
+    <>
+      <div className="compose">
+        {showClawd && <Clawd key={c.id} status={c.status} turn={c.turn} onAvailable={setClawdAvailable} />}
+        <input
+          ref={picker}
+          hidden
+          type="file"
+          aria-label="Select images"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
+          onChange={(e) => {
+            void add(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        {(c.photos.length > 0 || c.staging > 0) && (
+          <div className="photos">
+            {c.photos.map((f) => (
+              <div key={f.id}>
+                <button
+                  className="thumb"
+                  title={'Preview ' + f.name}
+                  onClick={() => {
+                    previewImage(f)
+                    setView('Image preview')
+                  }}
+                >
+                  <img src={f.thumb || f.url} alt={f.name} />
+                </button>
+                <button className="remove" title="Remove image" onClick={() => removePhoto(c, f)}>
+                  <X />
+                </button>
+              </div>
+            ))}
+            {c.staging > 0 && <LoaderCircle className="spin" />}
+          </div>
+        )}
+        {c.files.length > 0 && (
+          <div className="files">
+            {c.files.map((f) => (
               <button
-                className="thumb"
-                title={'Preview ' + f.name}
+                key={f}
+                title={f}
                 onClick={() => {
-                  previewImage(f)
-                  setView('Image preview')
+                  c.files = c.files.filter((x) => x !== f)
+                  paint()
                 }}
               >
-                <img src={f.thumb || f.url} alt={f.name} />
-              </button>
-              <button className="remove" title="Remove image" onClick={() => removePhoto(c, f)}>
+                <FileCode2 />
+                {basename(f)}
                 <X />
               </button>
-            </div>
-          ))}
-          {c.staging > 0 && <LoaderCircle className="spin" />}
-        </div>
-      )}
-      {c.files.length > 0 && (
-        <div className="files">
-          {c.files.map((f) => (
-            <button
-              key={f}
-              title={f}
-              onClick={() => {
-                c.files = c.files.filter((x) => x !== f)
-                paint()
-              }}
-            >
-              <FileCode2 />
-              {basename(f)}
-              <X />
-            </button>
-          ))}
-        </div>
-      )}
-      {suggestionsForSlash.length > 0 && (
-        <div className="slashPopup">
-          {suggestionsForSlash.map((s, i) => (
-            <button
-              key={s.name}
-              className={'row ' + (i === highlight ? 'selected' : '')}
-              onClick={() => insertCommand(s.name, s.terminal)}
-            >
-              <b className="truncate">/{s.name}</b>
-              <small className="truncate">{s.description}</small>
-              {s.terminal && <Terminal />}
-            </button>
-          ))}
-        </div>
-      )}
-      <textarea
-        ref={area}
-        autoFocus
-        aria-label="Prompt"
-        rows={1}
-        value={c.draft}
-        placeholder={fresh ? 'Ask Claude to build, fix, or explore…' : 'Message Claude Code…'}
-        onChange={(e) => {
-          c.draft = e.target.value
-          dismiss(false)
-          highlightRow(0)
-          paint()
-        }}
-        onKeyDown={(e) => {
-          if (suggestionsForSlash.length && !e.nativeEvent.isComposing && !e.shiftKey) {
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              dismiss(true)
-              return
-            }
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault()
-              const n = suggestionsForSlash.length
-              highlightRow((highlight + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
-              return
-            }
-            const item = suggestionsForSlash[highlight] || suggestionsForSlash[0]
-            if (e.key === 'Tab' || (e.key === 'Enter' && (item.terminal || typed !== '/' + item.name))) {
-              e.preventDefault()
-              insertCommand(item.name, item.terminal)
-              return
-            }
-          }
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            void send()
-          }
-        }}
-      />
-      <footer>
-        <button
-          title="Attach images (paste or drop)"
-          disabled={active(c)}
-          className="icon"
-          onClick={() => picker.current?.click()}
-        >
-          <ImagePlus />
-        </button>
-        <button
-          title="Reference project files"
-          className="icon"
-          onClick={async () => {
-            c.files = [...new Set([...c.files, ...(await api.attach(cwd))])]
-            update(c)
+            ))}
+          </div>
+        )}
+        {suggestionsForSlash.length > 0 && (
+          <div className="slashPopup">
+            {suggestionsForSlash.map((s, i) => (
+              <button
+                key={s.name}
+                className={'row ' + (i === highlight ? 'selected' : '')}
+                onClick={() => insertCommand(s.name, s.terminal)}
+              >
+                <b className="truncate">/{s.name}</b>
+                <small className="truncate">{s.description}</small>
+                {s.terminal && <Terminal />}
+              </button>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={area}
+          autoFocus
+          aria-label="Prompt"
+          rows={1}
+          value={c.draft}
+          placeholder={fresh ? 'Ask Claude to build, fix, or explore…' : 'Message Claude Code…'}
+          onChange={(e) => {
+            c.draft = e.target.value
+            dismiss(false)
+            highlightRow(0)
+            paint()
           }}
-        >
-          <Paperclip />
-        </button>
-        <button className="icon" title="Commands and skills" onClick={() => toggle('Commands')}>
-          <Slash />
-        </button>
-        <span className="divider" />
-        <button title="Model" aria-label={'Model · ' + availableModel} onClick={() => toggle('Model')}>
-          <Layers />
-          <span className="truncate" title={availableModel}>
-            {availableModel}
-          </span>
-          <ChevronDown />
-        </button>
+          onKeyDown={(e) => {
+            if (suggestionsForSlash.length && !e.nativeEvent.isComposing && !e.shiftKey) {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                dismiss(true)
+                return
+              }
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                const n = suggestionsForSlash.length
+                highlightRow((highlight + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
+                return
+              }
+              const item = suggestionsForSlash[highlight] || suggestionsForSlash[0]
+              if (e.key === 'Tab' || (e.key === 'Enter' && (item.terminal || typed !== '/' + item.name))) {
+                e.preventDefault()
+                insertCommand(item.name, item.terminal)
+                return
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+        />
+        <footer>
+          <button
+            title="Attach images (paste or drop)"
+            disabled={active(c)}
+            className="icon"
+            onClick={() => picker.current?.click()}
+          >
+            <ImagePlus />
+          </button>
+          <button
+            title="Reference project files"
+            className="icon"
+            onClick={async () => {
+              c.files = [...new Set([...c.files, ...(await api.attach(cwd))])]
+              update(c)
+            }}
+          >
+            <Paperclip />
+          </button>
+          <button className="icon" title="Commands and skills" onClick={() => toggle('Commands')}>
+            <Slash />
+          </button>
+          <span className="spacer" />
+          <button title="Model" aria-label={'Model · ' + availableModel} onClick={() => toggle('Model')}>
+            <Layers />
+            <span className="truncate" title={availableModel}>
+              {shortModel}
+            </span>
+            <ChevronDown />
+          </button>
+          <button
+            data-trigger
+            title="Effort and Ultracode"
+            aria-expanded={checkEffort}
+            className={c.ultracode ? 'ultra' : ''}
+            onClick={() => toggle('Effort')}
+          >
+            {c.ultracode ? <Zap /> : <Gauge />}
+            {selectedEffort || 'Effort'}
+            {c.ultracode ? ' · Ultra' : ''}
+            <ChevronDown />
+          </button>
+          {active(c) ? (
+            <button className="send" title="Stop turn (Esc)" onClick={stop}>
+              <Square fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="send"
+              title="Send (Enter)"
+              disabled={
+                !!busy ||
+                consoles.includes(cwd) ||
+                !!c.staging ||
+                (!c.draft.trim() && !c.photos.length) ||
+                c.loading ||
+                !!info?.error
+              }
+              onClick={send}
+            >
+              <ArrowUp />
+            </button>
+          )}
+        </footer>
+      </div>
+      <div className="composerMeta">
         <button
-          title="Effort and Ultracode"
-          className={c.ultracode ? 'ultra' : ''}
-          onClick={() => toggle('Effort')}
-        >
-          {c.ultracode ? <Zap /> : <Gauge />}
-          {selectedEffort || 'Effort'}
-          {c.ultracode ? ' · Ultra' : ''}
-          <ChevronDown />
-        </button>
-        <button
-          className={mode === 'bypassPermissions' ? 'dangerMode' : ''}
+          className={label === 'bypassPermissions' ? 'dangerMode' : ''}
+          data-trigger
           title="Permission mode"
+          aria-expanded={view === 'Permissions'}
+          disabled={active(c)}
           onClick={() => toggle('Permissions')}
         >
           <ShieldCheck />
-          {modeNames[mode]}
+          {modeNames[label as Run['mode']] || label}
           <ChevronDown />
         </button>
-        {active(c) ? (
-          <button className="send" title="Stop turn (Esc)" onClick={stop}>
-            <Square fill="currentColor" />
-          </button>
-        ) : (
+
+        <div className="spacer" />
+        {git?.branch && (
           <button
-            className="send"
-            title="Send (Enter)"
-            disabled={
-              !!busy ||
-              consoles.includes(cwd) ||
-              !!c.staging ||
-              (!c.draft.trim() && !c.photos.length) ||
-              c.loading ||
-              !!info?.error
-            }
-            onClick={send}
+            onClick={() => {
+              panels.open('Review')
+              refresh()
+            }}
           >
-            <ArrowUp />
+            <GitBranch />
+            {git.branch}
           </button>
         )}
-      </footer>
-    </div>
+      </div>
+      {floating && (
+        <section
+          className={
+            'pickerMenu ' + (checkEffort ? 'effortMenu' : 'permissionMenu') + (c.ultracode ? ' enabled' : '')
+          }
+          role="group"
+          aria-label={view}
+        >
+          {view === 'Permissions' && (
+            <>
+              <p>Applies to your next turn. Existing rules and hooks still apply.</p>
+              {Object.entries(modeNames).map(([k, v], i) => (
+                <button
+                  key={k}
+                  className="option"
+                  onClick={async () => {
+                    const enabled = c && (await api.fullAccess(cwd, c.id, k === 'bypassPermissions'))
+                    setMode(k === 'bypassPermissions' && !enabled ? 'manual' : (k as Run['mode']))
+                    setView('')
+                  }}
+                >
+                  <b>
+                    {v}
+                    {mode === k && <Check />}
+                  </b>
+                  <small>
+                    {
+                      [
+                        'Use Claude Code’s standard permission prompts.',
+                        'Explore and plan before making changes.',
+                        'Let Claude Code approve supported file edits automatically.',
+                        'Automatically decline operations that would require approval.',
+                        'Skip normal permission prompts. Confirmation required.',
+                        'Claude Code classifies tool requests. May incur additional usage.',
+                      ][i]
+                    }
+                  </small>
+                </button>
+              ))}
+            </>
+          )}
+          {view === 'Effort' && c && (
+            <Efforts
+              adaptive={capabilities?.adaptive}
+              thinking={c.thinking}
+              think={(v) => {
+                c.thinking = v
+                paint()
+              }}
+              checking={checking}
+              levels={capabilities?.effort}
+              locked={capabilities?.locked}
+              effort={selectedEffort}
+              ultra={c.ultracode}
+              apply={(effort, ultra) => {
+                c.effort = effort
+                c.ultracode = ultra
+                paint()
+              }}
+            />
+          )}
+        </section>
+      )}
+    </>
   )
   return (
     <div
@@ -957,7 +1070,7 @@ function App() {
           )}
         </header>
         <div className="body">
-          <div className={'conversation ' + (fresh || !cwd ? 'welcome' : '')}>
+          <div className={'conversation ' + (!cwd ? 'welcome' : '')}>
             {!cwd ? (
               <div className="center onboard">
                 <Hero />
@@ -982,19 +1095,23 @@ function App() {
                 )}
               </div>
             ) : c && fresh ? (
-              <div className="center">
-                <Hero />
-                <h1>What are we building?</h1>
-                {composer}
-                <div className="suggestions">
-                  {suggestions.map(([Icon, label, value]) => (
-                    <button key={label} onClick={() => draft(value)}>
-                      <Icon />
-                      {label}
-                    </button>
-                  ))}
+              <>
+                <div className="emptyChat">
+                  <div className="center">
+                    <Hero />
+                    <h1>What are we building?</h1>
+                    <div className="suggestions">
+                      {suggestions.map(([Icon, label, value]) => (
+                        <button key={label} onClick={() => draft(value)}>
+                          <Icon />
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
+                <div className="dock">{composer}</div>
+              </>
             ) : (
               c && (
                 <>
@@ -1022,24 +1139,12 @@ function App() {
                         zoom={zoom}
                       />
                       {active(c) && <Stream chat={c} follow={follow} />}
-                      {active(c) && (
-                        <div className="working">
-                          <LoaderCircle className="spin" />
-                          {c.approvals.length
-                            ? 'Waiting for your response'
-                            : c.status === 'stopping'
-                              ? 'Stopping…'
-                              : 'Claude Code is running'}
-                        </div>
-                      )}
+                      {active(c) && <Progress chat={c} />}
                       {u && (
                         <div className="usage">
                           {[
                             c.status === 'done' ? 'Complete' : c.status === 'failed' ? 'Failed' : 'Stopped',
                             u.duration != null && (u.duration / 1000).toFixed(1) + ' s',
-                            u.input != null && u.input.toLocaleString() + ' input',
-                            u.output != null && u.output.toLocaleString() + ' output',
-                            u.cost != null && '$' + u.cost.toFixed(4) + ' CLI estimate',
                           ]
                             .filter(Boolean)
                             .join('   ·   ')}
@@ -1069,7 +1174,7 @@ function App() {
             <Panel
               panels={panels}
               cwd={cwd}
-              blocked={!!view || !!err || drag || !!info?.error}
+              blocked={(!!view && !floating) || !!err || drag}
               refresh={refresh}
               attach={(name) => {
                 if (c) {
@@ -1147,17 +1252,6 @@ function App() {
           )}
         </div>
         <footer className="status">
-          {git?.branch && (
-            <button
-              onClick={() => {
-                panels.open('Review')
-                refresh()
-              }}
-            >
-              <GitBranch />
-              {git.branch}
-            </button>
-          )}
           {cwd && (
             <button title={cwd} className="truncate" onClick={() => toggle('Projects')}>
               <Folder />
@@ -1170,13 +1264,14 @@ function App() {
               {u.context.toLocaleString()} {u.limit ? ' / ' + u.limit.toLocaleString() : ''} context
             </span>
           )}
+          <Tokens total={c?.total} />
           <button onClick={() => toggle('Claude Code')}>
             <Globe />
-            {info?.gateway || 'CLI configuration'}
+            {data.gateway || info?.gateway || 'CLI configuration'}
           </button>
         </footer>
       </main>
-      {view && (
+      {view && !floating && (
         <div
           className="veil"
           onMouseDown={(e) => {
@@ -1218,53 +1313,7 @@ function App() {
                 <button className="primary">Save</button>
               </form>
             )}
-            {view === 'Permissions' && (
-              <>
-                <p>Applies to your next turn. Existing rules and hooks still apply.</p>
-                {Object.entries(modeNames).map(([k, v], i) => (
-                  <button
-                    key={k}
-                    className="option"
-                    onClick={async () => {
-                      const enabled = c && (await api.fullAccess(cwd, c.id, k === 'bypassPermissions'))
-                      setMode(k === 'bypassPermissions' && !enabled ? 'manual' : (k as Run['mode']))
-                      setView('')
-                    }}
-                  >
-                    <b>
-                      {v}
-                      {mode === k && <Check />}
-                    </b>
-                    <small>
-                      {
-                        [
-                          'Use Claude Code’s standard permission prompts.',
-                          'Explore and plan before making changes.',
-                          'Let Claude Code approve supported file edits automatically.',
-                          'Automatically decline operations that would require approval.',
-                          'Skip normal permission prompts. Commands and file changes can run outside the project. Confirmation required.',
-                        ][i]
-                      }
-                    </small>
-                  </button>
-                ))}
-              </>
-            )}
             {view === 'Model' && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
-            {view === 'Effort' && c && (
-              <Efforts
-                checking={checking}
-                levels={capabilities?.effort}
-                locked={capabilities?.locked}
-                effort={selectedEffort}
-                ultra={c.ultracode}
-                apply={(effort, ultra) => {
-                  c.effort = effort
-                  c.ultracode = ultra
-                  setView('')
-                }}
-              />
-            )}
             {view === 'Commands' && (
               <CommandList data={data} skills={c?.info?.skills || []} pick={insertCommand} />
             )}
@@ -1307,7 +1356,7 @@ function App() {
                 <div className="caption">Claude Code {info?.version}</div>
                 <p>{info?.error || info?.path}</p>
                 <p>
-                  Gateway environment · {info?.gateway || 'CLI default'}
+                  Gateway environment · {data.gateway || info?.gateway || 'CLI default'}
                   <br />
                   Authentication, hooks and provider settings come from Claude Code. Project settings can
                   override the environment.

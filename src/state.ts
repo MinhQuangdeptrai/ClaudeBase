@@ -3,6 +3,7 @@ import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
   effort?: import('./shared').Effort
   ultracode?: boolean
+  thinking?: 'adaptive' | 'disabled'
   cwd: string
   id: string
   title: string
@@ -12,6 +13,7 @@ export type Chat = {
   approvals: Approval[]
   status: 'idle' | 'running' | 'stopping' | 'done' | 'failed' | 'stopped'
   partial: string
+  waiting?: boolean
   streamChanged?: () => void
   draft: string
   photos: Photo[]
@@ -47,6 +49,12 @@ export const active = (c: Chat) => c.status === 'running' || c.status === 'stopp
 export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
   switch (e.type) {
+    case 'waiting':
+      c.waiting = e.value
+      break
+    case 'permission':
+      if (c.info) c.info.permission = e.value
+      break
     case 'entry':
       if (c.turn && e.entry.kind === 'tool' && e.entry.tool) {
         let file = ''
@@ -78,6 +86,7 @@ export function receive(c: Chat, e: RunEvent) {
       c.approvals = c.approvals.filter((a) => a.requestId !== e.requestId)
       break
     case 'end':
+      c.waiting = false
       c.turn = undefined
       if (c.partial) c.entries.push({ kind: 'assistant', text: c.partial })
       c.partial = ''

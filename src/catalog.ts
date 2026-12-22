@@ -13,7 +13,8 @@ import type { Effort } from './shared'
 export interface Catalog {
   initialized?: boolean
   model: string
-  models: { id: string; name: string; effort?: Effort[]; locked?: boolean }[]
+  models: { id: string; name: string; effort?: Effort[]; locked?: boolean; adaptive?: boolean }[]
+  gateway?: string
   commands: { name: string; description: string; terminal: boolean }[]
   note?: string
 }
@@ -70,6 +71,7 @@ export function rememberCatalog(cwd: string, meta: Metadata) {
       displayName: clean(m.displayName, 180),
       description: '',
       supportsEffort: m.supportsEffort,
+      supportsAdaptiveThinking: m.supportsAdaptiveThinking,
       supportedEffortLevels: m.supportedEffortLevels?.filter((e) => levels.includes(e)),
     }))
     if (meta.commands) state.commands.clear()
@@ -151,6 +153,7 @@ function models(settings: Settings, state?: Cached): Pick<Catalog, 'model' | 'mo
       : undefined
     const reported = live?.supportsEffort === false ? [] : live?.supportedEffortLevels
     const cap = settings.modelSettings?.[row.id]?.maxEffortLevel ?? settings.maxEffortLevel
+    if (live?.supportsAdaptiveThinking === true || caps?.includes('adaptive_thinking')) row.adaptive = true
     if (reported || caps)
       row.effort = levels.filter(
         (level, index) =>
@@ -295,7 +298,12 @@ export async function catalog(
       for (const [name, description] of [...group].sort(([a], [b]) => a.localeCompare(b)))
         add(name, description, Object.hasOwn(consoleCommands, name))
   }
+  let gateway = ''
+  try {
+    gateway = new URL(settings.env?.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_BASE_URL || '').hostname
+  } catch {}
   return {
+    gateway,
     ...models(settings, state),
     initialized: !!state?.models.length,
     commands: [...commands.values()],
