@@ -21,8 +21,9 @@
 }
 .sentPhoto img {
   width: 112px;
-  height: 80px;
-  object-fit: cover;
+  height: auto;
+  max-height: 80px;
+  object-fit: contain;
 }
 .bubble small {
   display: block;
@@ -36,7 +37,7 @@
 .thumb img {
   width: 66px;
   height: 58px;
-  object-fit: cover;
+  object-fit: contain;
 }
 .remove {
   position: absolute;

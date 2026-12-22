@@ -611,3 +611,30 @@ article .pet,
   padding: 20px;
   overflow: auto;
 }
+.prose .warning {
+  border-color: var(--brand);
+  background: var(--panel);
+  padding: 4px 14px;
+  border-radius: 4px;
+}
+.raw {
+  white-space: pre;
+  overflow: auto;
+  max-height: 65vh;
+}
+.agent pre {
+  overflow-wrap: anywhere;
+}
+.team > summary::before,
+.agent > summary:first-child::before {
+  content: '›';
+  color: var(--dim);
+}
+.team[open] > summary::before,
+.agent[open] > summary:first-child::before {
+  transform: rotate(90deg);
+}
+.composerMeta > button:last-child {
+  min-width: 0;
+  max-width: 55%;
+}

@@ -2,6 +2,7 @@ import { memo, useState, useRef, useEffect, isValidElement, type ReactNode } fro
 import type { AgentInfo } from './shared'
 import { Pet } from './Clawd'
 import { Fragment, Children } from 'react'
+import { TerminalText } from './TerminalText'
 import { linked, FileLink, LocalImage, localUrl } from './Links'
 import { Stats } from './Review'
 import type { Git, Change } from './shared'
@@ -77,6 +78,16 @@ const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }
           li: ({ children }) => <li>{decorate(children)}</li>,
           td: ({ children }) => <td>{decorate(children)}</td>,
           code: ({ children }) => <code>{decorate(children)}</code>,
+          blockquote: ({ children, node }) => {
+            const prefix = (node?.children.find((x: any) => x.tagName === 'p') as any)?.children?.[0]?.value
+            return (
+              <blockquote
+                className={/^\[!(WARNING|CAUTION|IMPORTANT)\]/i.test(prefix || '') ? 'warning' : ''}
+              >
+                {children}
+              </blockquote>
+            )
+          },
           img: ({ alt, src }) =>
             typeof src === 'string' && src ? (
               <LocalImage cwd={cwd} path={localUrl(src)} alt={alt} />
@@ -260,7 +271,11 @@ function Activity({
                 {outcome.failed ? 'Failed' : 'Result'}
                 <CopyText value={outcome.text} />
               </header>
-              <pre>{linked(outcome.text) || 'No text returned'}</pre>
+              {/[\x1b┌╭│]/.test(outcome.text) ? (
+                <TerminalText text={outcome.text} />
+              ) : (
+                <pre>{linked(outcome.text) || 'No text returned'}</pre>
+              )}
             </>
           )}
         </div>
@@ -307,8 +322,10 @@ const Row = memo(function Row({
           </button>
           <CopyText value={e.text} />
         </header>
-        {raw || e.text.includes('\x1b') ? (
+        {raw ? (
           <pre className="raw">{e.text}</pre>
+        ) : /[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
+          <TerminalText text={e.text} />
         ) : (
           <Prose value={e.text} cwd={cwd} />
         )}
@@ -342,6 +359,7 @@ function Team({ agents, rows, running }: { agents: AgentInfo[]; rows: Entry[]; r
       {agents.map((a) => {
         const live = a.status === 'running' && running
         const activity = rows.filter((e) => e.parent === a.toolId && e.parent)
+        const outcome = rows.find((e) => e.kind === 'result' && e.toolId === a.toolId)
         const stats = [
           a.duration != null && (a.duration / 1000).toFixed(1) + ' s',
           a.model,
@@ -367,6 +385,12 @@ function Team({ agents, rows, running }: { agents: AgentInfo[]; rows: Entry[]; r
                 </details>
               ))}
               {a.result && <p>{a.result}</p>}
+              {outcome && (
+                <details>
+                  <summary>{outcome.failed ? 'Error' : 'Result'}</summary>
+                  <pre>{outcome.text}</pre>
+                </details>
+              )}
             </div>
           </details>
         )

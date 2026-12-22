@@ -52,6 +52,11 @@ const server = createServer(async (req, res) => {
     return
   }
   if (write)
+    console.log(
+      'Workflow tool offered by CLI',
+      payload.tools?.some((t: any) => t.name === 'Workflow'),
+    )
+  if (write)
     received = payload.messages
       .flatMap((m: any) => m.content)
       .filter((b: any) => b.type === 'image' && b.source.data === image.toString('base64')).length
@@ -60,7 +65,13 @@ const server = createServer(async (req, res) => {
     return
   }
   if (body.includes('second-turn') && body.includes('first-turn')) restored = true
-  respond(res, write)
+  const rich =
+    'Fixture response ✓\n\n| File | State |\n|:--|:--|\n| hello.txt:1 | **Ready** |\n\n' +
+    '[Preview](http://127.0.0.1:' +
+    (server.address() as any).port +
+    '/preview)\n\n' +
+    '\x60\x60\x60js\nconst value = 1\n\x60\x60\x60\n\n<script>window.pwn=1</script>'
+  respond(res, write, rich)
   write = undefined
 })
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -248,6 +259,16 @@ try {
   await w.locator('.thumb').nth(2).waitFor()
   await w.screenshot({ path: '.test/photos.png' })
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 3)
+  if (buddy)
+    await w.evaluate(() => {
+      const old = Element.prototype.animate
+      ;(window as any).shifts = []
+      Element.prototype.animate = function (...args) {
+        if (this.matches('.clawd canvas'))
+          (window as any).shifts.push((args[1] as KeyframeAnimationOptions).duration)
+        return old.apply(this, args)
+      }
+    })
   await w.locator('textarea').fill('first-turn · Hello from 東京')
   await w.locator('textarea').press('Enter')
   await w.getByText('Allow once').waitFor()
@@ -266,7 +287,25 @@ try {
     )
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 0)
   assert.equal(await readFile(join(cwd, 'hello.txt'), 'utf8'), 'Hello 東京')
-  await w.locator('.changes').click()
+  if (buddy) {
+    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
+    await w.locator('article canvas.super').waitFor()
+    await w.locator('.compose .clawd canvas.super').waitFor()
+    assert.equal(await w.locator('article canvas').first().getAttribute('data-clip'), 'stand')
+  }
+  await w.locator('.prose table strong').getByText('Ready').waitFor()
+  assert.equal(await w.evaluate(() => !!(window as any).pwn), false)
+  await w.locator('.prose pre .hljs-keyword').first().waitFor()
+  await w.locator('.switchRaw').first().click()
+  await w.locator('.raw').filter({ hasText: '**Ready**' }).waitFor()
+  await w.locator('.switchRaw').first().click()
+  await w.locator('.timeline summary').first().click()
+  await w.locator('.timeline pre').first().waitFor()
+  await w.locator('.timeline summary').first().click()
+  await w.locator('.resultCard button').getByText('View changes').click()
+  await w.locator('.review .paths .row').first().waitFor()
+  assert.equal(await w.getByLabel('Review scope').inputValue(), 'Last turn')
+  await w.getByLabel('Review scope').selectOption('Uncommitted')
   await w.locator('.review .paths').getByText('hello.txt', { exact: true }).click()
   await w.locator('.review .add').filter({ hasText: 'Hello 東京' }).waitFor()
   await w.screenshot({ path: '.test/chat.png' })
@@ -274,12 +313,22 @@ try {
     await w.getByTitle('Open in panel').click()
     await w.locator('.panelmenu button').filter({ hasText: name }).first().click()
   }
+  await w.locator('.review .paths .row').first().click({ button: 'right' })
+  await w.locator('.fileMenu').getByText('Copy relative path').waitFor()
+  await w.screenshot({ path: '.test/file-menu.png' })
+  await w.keyboard.press('Escape')
+  assert.equal(await w.locator('.fileMenu').count(), 0)
+  await w.locator('.prose .reference[data-file="hello.txt"]').first().click()
+  await w.locator('.file-preview mark').filter({ hasText: 'Hello 東京' }).waitFor()
   await openTab('Files')
   await w.locator('.file-entry[title="hello.txt"]').click()
   await w.locator('.file-preview pre').filter({ hasText: 'Hello 東京' }).waitFor()
   await w.getByTitle('Reference in prompt').click()
   await w.locator('.compose .files').getByText('hello.txt').click()
   await w.screenshot({ path: '.test/files.png' })
+  await w.locator('.prose .reference[data-web]').first().click()
+  await w.locator('.resultCard').filter({ hasText: 'Isolated preview' }).waitFor()
+  await w.getByTitle('Close Browser', { exact: true }).click()
   await openTab('Browser')
   const address = w.getByLabel('Website address')
   const origin = 'http://127.0.0.1:' + addr.port
@@ -409,6 +458,17 @@ try {
   await w.getByText('Stop terminal', { exact: true }).click()
   await w.getByTitle('Toggle side panel').click()
   console.log('PASS preview, file references, session controls, integrated terminal and tab retention')
+  if (buddy) {
+    await w.getByTitle('Effort and Ultracode').click()
+    await w.getByRole('switch', { name: 'Ultracode' }).click()
+    await w.keyboard.press('Escape')
+    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
+    await w.locator('textarea').fill('mode off')
+    await w.locator('textarea').press('Enter')
+    await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
+    await w.locator('.clawd canvas:not(.super)').waitFor()
+    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700, 700])
+  }
   await w.getByTitle('Rename session').click()
   await w.locator('[name=title]').fill('First conversation')
   await w.getByText('Save', { exact: true }).click()
@@ -424,12 +484,14 @@ try {
     .getByText(/Fixture response/)
     .first()
     .waitFor()
+  await w.locator('.sentPhoto').first().scrollIntoViewIfNeeded()
   await w.locator('.sentPhoto img').nth(2).waitFor()
   await w.locator('.sentPhoto').first().click()
   await w.locator('.preview').waitFor()
   assert.equal(await w.getByText('Remove image', { exact: true }).count(), 0)
   await w.keyboard.press('Escape')
-  assert((await w.locator('.tokens').innerText()).includes('30'))
+  assert((await w.locator('.tokens').innerText()).includes(buddy ? '45' : '30'))
+  if (buddy) await w.locator('article canvas.super').first().waitFor()
   await w.locator('textarea').fill('second-turn')
   await w.locator('textarea').press('Enter')
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
@@ -441,6 +503,11 @@ try {
   await w.locator('textarea').press('Enter')
   for (let i = 0; i < 200 && !waiting; i++) await new Promise((r) => setTimeout(r, 50))
   assert(waiting)
+  if (buddy) {
+    await w.locator('.clawd canvas[data-clip=laptop]').waitFor()
+    await w.waitForTimeout(1300)
+    await w.screenshot({ path: '.test/laptop.png' })
+  }
   await w.getByTitle('Stop turn (Esc)').click()
   await w.getByText(/Turn interrupted/).waitFor()
   if (buddy) await w.locator('.clawd span').waitFor({ state: 'hidden' })
@@ -463,6 +530,17 @@ try {
     await w.getByText(/Claude Pet unavailable/).waitFor()
     assert.equal(await w.locator('.clawd').count(), 0)
   }
+  await w.locator('.settingsNav').getByText('MCP Servers').click()
+  await w.getByRole('switch', { name: 'Show Computer Use panel' }).click()
+  await w.keyboard.press('Escape')
+  await openTab('Computer Use')
+  await w
+    .locator('.computer')
+    .getByText(/No connection reported/)
+    .waitFor()
+  await w.getByTitle('Close Computer Use').click({ button: 'middle' })
+  assert.equal(await w.locator('.computer').count(), 0)
+  await w.locator('aside footer button').first().click()
   await w.locator('.settingsNav').getByText('Appearance').click()
   await w.getByText('light', { exact: true }).click()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 650))

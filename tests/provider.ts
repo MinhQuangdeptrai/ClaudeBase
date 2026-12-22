@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 
-export function respond(res: ServerResponse, write: string | undefined) {
+export function respond(res: ServerResponse, write: string | undefined, answer = 'Fixture response ✓ ') {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
   function frame(type: string, payload: object) {
     res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...payload }) + '\n\n')
@@ -31,7 +31,7 @@ export function respond(res: ServerResponse, write: string | undefined) {
           type: 'input_json_delta',
           partial_json: JSON.stringify({ file_path: write, content: 'Hello 東京' }),
         }
-      : { type: 'text_delta', text: 'Fixture response ✓ ' },
+      : { type: 'text_delta', text: answer },
   })
   frame('content_block_stop', { index: 0 })
   frame('message_delta', {

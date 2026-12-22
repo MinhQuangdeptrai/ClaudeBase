@@ -131,6 +131,9 @@ function App() {
   })
   const [drag, setDrag] = useState(false)
   const [view, setView] = useState('')
+  useEffect(() => {
+    if (view !== 'Image preview') previewImage(undefined)
+  }, [view])
   const [err, error] = useState('')
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
@@ -307,7 +310,6 @@ function App() {
     query('')
     setList([])
     setGit(undefined)
-    setGit(undefined)
     setMode('manual')
     if (!path) {
       void api.discover().then(setRecent)
@@ -388,6 +390,7 @@ function App() {
     x.photos = []
     if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
     x.status = 'running'
+    visit(undefined)
     x.review = undefined
     x.info = undefined
     x.usage = undefined
@@ -563,7 +566,7 @@ function App() {
   })
   useLayoutEffect(() => {
     if (scroll.current && follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [c, c?.entries.length, c?.status, c?.approvals.length])
+  }, [c, c?.entries.length, c?.status, c?.approvals.length, c?.review])
   useLayoutEffect(() => {
     if (area.current) {
       area.current.style.height = 'auto'
@@ -1160,7 +1163,13 @@ function App() {
                         {active(c) && c.partial && (
                           <header className={'replying ' + (c.confirmedUltra ? 'ultra' : '')}>
                             <Pet
-                              phase={c.waiting || c.approvals.length ? 'waiting' : 'working'}
+                              phase={
+                                c.status === 'stopping'
+                                  ? 'static'
+                                  : c.waiting || c.approvals.length
+                                    ? 'waiting'
+                                    : 'working'
+                              }
                               superMode={c.confirmedUltra}
                             />
                             Clawd
@@ -1183,7 +1192,8 @@ function App() {
                             <span
                               data-file={c.review.changes.length === 1 ? c.review.changes[0].path : undefined}
                             >
-                              {c.review.changes.length} files changed during turn
+                              {c.review.changes.length} {c.review.changes.length === 1 ? 'file' : 'files'}{' '}
+                              changed during turn
                             </span>
                             <Stats items={c.review.changes} />
                             <button onClick={() => panels.open('Review', 'turn')}>View changes</button>

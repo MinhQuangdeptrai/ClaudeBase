@@ -80,7 +80,7 @@ try {
   )
   await w.waitForTimeout(300)
   assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), 2)
-  console.log('Popup feedback:', await w.locator('.popupNotice').count())
+  assert.equal(await w.locator('.popupNotice').count(), 1)
   await enter(base + '/hang')
   await w.getByTitle('Stop', { exact: true }).click()
   await enter(base + '/broken')

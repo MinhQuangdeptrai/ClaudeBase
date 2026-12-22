@@ -44,7 +44,7 @@ export function entries(message: {
   const parent = typeof parent_tool_use_id === 'string' ? parent_tool_use_id : undefined
   const role = type === 'system' ? 'notice' : type
   const content = record(body) ? body.content : body
-  if (typeof content === 'string') return content ? [{ kind: role, text: display(content), parent }] : []
+  if (typeof content === 'string') return content ? [{ kind: role, text: redact(content), parent }] : []
   const items: Entry[] = []
   if (!Array.isArray(content)) return items
   for (const block of content) {

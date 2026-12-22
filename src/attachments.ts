@@ -34,8 +34,9 @@ export async function stage(owner: string, file: File): Promise<Photo> {
     }
     if (img.naturalHeight > 8000 || img.naturalWidth > 8000)
       throw Error('Resize the image to 8000 pixels or smaller on each side.')
+    const thumb = await thumbnail(url)
     const id = await window.base.image(owner, new Uint8Array(await file.arrayBuffer()))
-    return { url, id, name: file.name || 'Pasted image', thumb: await thumbnail(url) }
+    return { url, id, name: file.name || 'Pasted image', thumb }
   } catch (e) {
     URL.revokeObjectURL(url)
     throw e
