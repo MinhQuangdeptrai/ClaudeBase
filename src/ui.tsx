@@ -25,6 +25,7 @@ import {
   Layers,
   LoaderCircle,
   MessageSquare,
+  Monitor,
   Minus,
   PanelLeft,
   Paperclip,
@@ -1487,13 +1488,28 @@ function App() {
           data-trigger
           title="Permission mode"
           aria-expanded={view === 'Permissions'}
-          disabled={active(c) || c.manager}
+          disabled={active(c) || c.manager || owner?.id === c.id}
           onClick={() => toggle('Permissions')}
         >
           <ShieldCheck />
           {modeNames[label as Run['mode']] || label}
           <ChevronDown />
         </button>
+        {!c.manager && (
+          <button
+            className="deskShortcut"
+            title="DeskDive · Computer Use"
+            aria-pressed={owner?.id === c.id}
+            onClick={() => {
+              setView('')
+              setComputer(true)
+              localStorage.setItem('deskdive.panel', 'true')
+              panels.open('Computer Use')
+            }}
+          >
+            <Monitor /> DeskDive{owner?.id === c.id ? (owner.running ? ' · Active' : ' · Ready') : ''}
+          </button>
+        )}
 
         <div className="spacer" />
         {git?.branch && (

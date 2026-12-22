@@ -1,4 +1,6 @@
-# ClaudeBase 1.7.0-rc.1 for Windows x64
+# ClaudeBase 1.7.0-rc.2 for Windows x64
+
+DeskDive is beside the permission selector under Chat. Open the panel, select Connect DeskDive and confirm the workspace. The next message uses CLI default permissions and the bundled DeskDive 0.4.2 STDIO server. The reservation expires after that turn. Screen data can reach your provider. Keep physical takeover and local confirmations enabled. Stopping Chat does not prove desktop release. Check DeskDive itself. Licenses and notice are in resources/deskdive. No global MCP registration is needed.
 
 Evaluation build. Extract the entire ZIP to a new directory, keep the resources folder beside ClaudeBase.exe and launch that executable. A working Claude Code CLI and existing provider configuration are required. Tested with CLI 2.1.355. No Claude Desktop installation required. Optional external pet assets are excluded from the ZIP.
 

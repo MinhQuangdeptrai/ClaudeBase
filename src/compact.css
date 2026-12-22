@@ -614,6 +614,28 @@ select {
   padding: 20px;
   overflow: auto;
 }
+.composerMeta .deskShortcut {
+  flex: none;
+  white-space: nowrap;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.deskShortcut svg,
+.deskShortcut[aria-pressed='true'] {
+  color: var(--brand);
+}
+.deskShortcut[aria-pressed='true'],
+.computer .deskConnect {
+  background: color-mix(in srgb, var(--brand) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 42%, transparent);
+}
+.computer .deskConnect {
+  padding: 10px 14px;
+  color: var(--brand);
+  border-radius: 8px;
+  font-weight: 600;
+}
 .prose .warning {
   border-color: var(--brand);
   background: var(--panel);

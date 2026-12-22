@@ -150,8 +150,8 @@ export function Settings({
       <>
         <Toggle value={computer} title="Show Computer Use panel" />
         <p>
-          Choose a trusted DeskDive executable in Computer Use for a single turn. Enabling the panel starts no
-          servers and grants no permissions.
+          Open DeskDive beside the permission selector. Connect for one turn only. Opening the panel grants no
+          access.
         </p>
         {c && config('mcp', '.mcp.json')}
         {c?.info ? (
@@ -208,7 +208,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.7 RC1</h3>
+        <h3>ClaudeBase 1.7 RC2</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

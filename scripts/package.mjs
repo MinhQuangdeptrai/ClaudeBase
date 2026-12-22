@@ -3,10 +3,12 @@ import { cpSync, readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { createPackage } from '@electron/asar'
+import { createHash } from 'node:crypto'
+import { verifyDeskDive } from '../src/deskdive.ts'
 import { NtExecutable, NtExecutableResource } from 'pe-library'
 import { Data, Resource } from 'resedit'
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64.')
-const root = 'release/ClaudeBase-1.7-rc1',
+const root = 'release/ClaudeBase-1.7-rc2',
   resources = root + '/resources',
   stage = 'release/stage'
 const read = (p) => readFileSync(p, 'utf8')
@@ -20,6 +22,26 @@ if (
   throw Error('Run from project root.')
 if (existsSync(stage)) rmSync(stage, { recursive: true, force: true })
 mkdirSync(resources, { recursive: true })
+const archive = '.test/dd042.zip'
+mkdirSync('.test', { recursive: true })
+if (!existsSync(archive))
+  execFileSync('curl.exe', [
+    '-fsSL',
+    '--max-time',
+    '90',
+    'https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-x86_64-pc-windows-msvc.zip',
+    '-o',
+    archive,
+  ])
+if (
+  createHash('sha256').update(readFileSync(archive)).digest('hex') !==
+  '1f327ca41c5c63f5c1246e41d80a4d2813bb3d4949fbf4a8949c67f90bc01003'
+)
+  throw Error('Unexpected DeskDive archive checksum')
+const bundle = join(resources, 'deskdive')
+mkdirSync(bundle, { recursive: true })
+execFileSync('tar.exe', ['-xf', archive, '-C', bundle])
+await verifyDeskDive(join(bundle, 'deskdive.exe'))
 for (const file of readdirSync(source)) {
   if (!['electron.exe', 'resources'].includes(file))
     cpSync(join(source, file), join(root, file), { recursive: true })
@@ -35,8 +57,8 @@ for (const group of Resource.IconGroupEntry.fromEntries(res.entries))
     icons.icons.map((i) => i.data),
   )
 for (const v of Resource.VersionInfo.fromEntries(res.entries)) {
-  v.setFileVersion(1, 7, 0, 1, 1033)
-  v.setProductVersion(1, 7, 0, 1, 1033)
+  v.setFileVersion(1, 7, 0, 2, 1033)
+  v.setProductVersion(1, 7, 0, 2, 1033)
   v.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -69,7 +91,7 @@ writeFileSync(
 )
 await createPackage(stage, resources + '/app.asar')
 cpSync('LICENSE', root + '/ClaudeBase-LICENSE.txt')
-if (existsSync('README.md')) cpSync('README.md', root + '/README.md')
+cpSync('docs/RELEASE-1.7.md', root + '/README.md')
 cpSync('docs', root + '/docs', { recursive: true })
 let notices =
   'ClaudeBase includes Electron (see LICENSE and LICENSES.chromium.html), the Anthropic Agent SDK client, and bundled UI libraries. Claude Code is installed separately. Development dependencies are also listed below.\n'
@@ -86,11 +108,11 @@ if (!process.env.NO_ZIP)
     [
       '-a',
       '-cf',
-      resolve('release/ClaudeBase-1.7-rc1-win32-x64.zip'),
+      resolve('release/ClaudeBase-1.7-rc2-win32-x64.zip'),
       '--exclude=claude-pet',
       '-C',
       'release',
-      'ClaudeBase-1.7-rc1',
+      'ClaudeBase-1.7-rc2',
     ],
     { stdio: 'inherit' },
   )

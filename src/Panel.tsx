@@ -358,6 +358,31 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
     <section className="computer">
       <h3>DeskDive</h3>
       <p>
+        {owner
+          ? owner.running
+            ? 'Desktop turn active'
+            : 'Ready for one message · CLI default'
+          : 'Connect for one message, then describe the task in Chat. Opening this panel does not share your screen.'}
+      </p>
+      {chat && !chat.manager && !owner?.running && (
+        <button
+          className="deskConnect"
+          disabled={running && !owner}
+          onClick={async () => {
+            try {
+              warn('')
+              await window.base.desktop(owner?.cwd || chat.cwd, owner?.id || chat.id, !owner)
+              window.dispatchEvent(new Event('desktop-change'))
+            } catch (e) {
+              warn(String(e))
+            }
+          }}
+        >
+          {owner ? 'Disconnect DeskDive' : 'Connect DeskDive'}
+        </button>
+      )}
+      {warning && <p role="alert">{warning}</p>}
+      <p>
         {running ? 'CLI initialization' : 'Last CLI initialization'} · {server || 'No connection reported'}
       </p>
       {approval && <strong>Waiting for permission in the conversation</strong>}
@@ -396,26 +421,9 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
         Use physical input for takeover. No MCP pause or live preview. Session resume reads status only. Use
         DeskDive to confirm release.
       </p>
-      {chat && !chat.manager && (
-        <button
-          className="row"
-          disabled={running}
-          onClick={async () => {
-            try {
-              warn('')
-              await window.base.desktop(owner?.cwd || chat.cwd, owner?.id || chat.id, !owner)
-              window.dispatchEvent(new Event('desktop-change'))
-            } catch (e) {
-              warn(String(e))
-            }
-          }}
-        >
-          {owner ? 'Disconnect DeskDive' : 'Choose DeskDive for next turn…'}
-        </button>
-      )}
       {owner && (
         <p>
-          {owner.running ? 'Owner · ' : 'Reserved for Ask mode · '}
+          {owner.running ? 'Owner · ' : 'Reserved for · '}
           {reserved === chat?.id ? chat?.title : owner.id.slice(0, 8)}
         </p>
       )}
@@ -425,7 +433,6 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
       {result && last?.tool?.match(/session_(status|resume|stop)$/) && (
         <pre>{result.text.slice(0, 1200)}</pre>
       )}
-      {warning && <p>{warning}</p>}
     </section>
   )
 }

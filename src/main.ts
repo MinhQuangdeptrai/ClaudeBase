@@ -1,5 +1,6 @@
 import { startLog, trace } from './telemetry'
 import { serveDiagnostics } from './diagnostic-pipe'
+import { verifyDeskDive } from './deskdive'
 import { freemem } from 'node:os'
 import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
 import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
@@ -676,13 +677,20 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     }
     const free = () => !readers.size && !busy.size && !terminals.size && !starting.size && !updating && !desk
     check(free(), 'Finish other sessions and disconnect DeskDive first.')
-    const pick = await dialog.showOpenDialog(win, {
-      title: 'Choose a trusted local deskdive.exe',
-      properties: ['openFile'],
-      filters: [{ name: 'DeskDive', extensions: ['exe'] }],
-    })
-    if (pick.canceled) return false
-    const exe = realpathSync(pick.filePaths[0])
+    const bundled = join(process.resourcesPath, 'deskdive', 'deskdive.exe')
+    let exe: string
+    if (app.isPackaged) {
+      await verifyDeskDive(bundled)
+      exe = bundled
+    } else {
+      const pick = await dialog.showOpenDialog(win, {
+        title: 'Choose a trusted local deskdive.exe',
+        properties: ['openFile'],
+        filters: [{ name: 'DeskDive', extensions: ['exe'] }],
+      })
+      if (pick.canceled) return false
+      exe = realpathSync(pick.filePaths[0])
+    }
     check(/^[a-z]:[\\/].*[\\/]deskdive\.exe$/i.test(exe))
     const answer = await dialog.showMessageBox(win, {
       type: 'warning',
@@ -757,8 +765,15 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     )
     check(
       !updating &&
-        (!desk || (desk.id === id && desk.cwd === cwd && !r.manager && !r.side && mode === 'manual')),
-      'Update or desktop reservation active. Use Ask mode for DeskDive.',
+        (!desk ||
+          (desk.id === id &&
+            desk.cwd === cwd &&
+            prefs.cwd === cwd &&
+            !r.background &&
+            !r.manager &&
+            !r.side &&
+            mode === 'manual')),
+      'Update or desktop reservation active. Return to the reserved chat or disconnect DeskDive.',
     )
     model(r.model)
     if (mode === 'bypassPermissions')
@@ -778,6 +793,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       const independent = r.manager === true || r.side === true
       check(!(r.side && r.manager))
       await available(root(cwd), id, independent)
+      if (desk && app.isPackaged) await verifyDeskDive(desk.exe)
       check(!readers.has(id) && ![...busy.values()].includes(id), 'Session busy.')
       if (independent) readers.set(id, cwd)
       else {
