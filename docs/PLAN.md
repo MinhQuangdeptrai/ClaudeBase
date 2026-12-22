@@ -26,6 +26,16 @@ The desktop is a thin CLI host. The only operations against Git are local read-o
 | Native controls | src/Controls.tsx, catalog.ts | Read local configuration and CLI metadata. Show capabilities and commands. Only the trusted app frame can request native controls. |
 | Distribution | scripts/build.mjs, package.mjs | Compile the desktop, preload and worker. Package the SDK separately from the installed CLI. Preserve runtime notices and build a portable ZIP. |
 
+## Upgrade 1.3
+
+1. Capture the packaged 1.2 and native CLI timings with a deterministic loopback service and 1,200-message sessions.
+2. Trace the delay before invocation. Reserve new session IDs directly and validate existing transcripts only for resumes. Batch visible text independently from the root component. Load the terminal on demand.
+3. Restore images through native message references, recover failed Chromium views and keep permission and effort controls adjacent to the prompt.
+4. Render structured events, file references and snapshots in compact rows. Use the same root checks for selection and context menus.
+5. Read Git status on project selection, explicit refresh and turn completion. The worker in observations.ts takes a bounded pre-turn snapshot concurrently with CLI startup. Discard late snapshots. Render comparisons after the CLI ends without deferring the stop signal. No index writes.
+6. Display only verified session events in Clawd and Agent Team. Use local artwork under the limitations in [CLAWD.md](CLAWD.md). Keep DeskDive opt-in and observational.
+7. Verify the Windows runtime, controlled provider, actual Vilao image, ZIP and licensing. See [results](VERIFICATION.md).
+
 ## Maintenance
 
 Use the [build commands](../README.md) after any dependency or protocol change. Keep the CLI and SDK version pairing under test. Add an isolated provider case to tests/engine-native.test.ts before enabling a new native control. Add permission or cancellation regressions to tests/engine.test.ts and exercise the packaged UI in tests/desktop.ts. Do not promote test fixtures into the application bundle.

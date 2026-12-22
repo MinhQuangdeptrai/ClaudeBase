@@ -1,0 +1,122 @@
+{
+  "version": "2.1.355 (Claude Code)",
+  "model": "claude-sonnet-4-6",
+  "native": [
+    {
+      "spawnMs": 536,
+      "initMs": 2626,
+      "ttftMs": 2656,
+      "providerMs": 2644,
+      "updates": 80,
+      "p95GapMs": 33,
+      "cpu": {
+        "MiB": 105,
+        "oneCorePct": 0
+      },
+      "requests": 1
+    },
+    {
+      "spawnMs": 578,
+      "initMs": 2573,
+      "ttftMs": 2599,
+      "providerMs": 2586,
+      "updates": 80,
+      "p95GapMs": 32,
+      "cpu": {
+        "MiB": 106,
+        "oneCorePct": 3.1
+      },
+      "requests": 1
+    }
+  ],
+  "desktop": [
+    {
+      "startupMs": 1978,
+      "idle": {
+        "count": 4,
+        "web": 1,
+        "MiB": 401,
+        "pct": 0.54
+      },
+      "historyMs": 170,
+      "switchMs": 151,
+      "cachedMs": 63,
+      "spawnMs": 1207,
+      "providerMs": 3874,
+      "ttftMs": 3891,
+      "updates": 40,
+      "p95GapMs": 95,
+      "inputP95": 9,
+      "active": {
+        "count": 4,
+        "web": 1,
+        "MiB": 477,
+        "pct": 1.23
+      },
+      "requests": 1,
+      "peakChildren": 0
+    },
+    {
+      "startupMs": 1782,
+      "idle": {
+        "count": 4,
+        "web": 1,
+        "MiB": 397,
+        "pct": 0.04
+      },
+      "historyMs": 164,
+      "switchMs": 154,
+      "cachedMs": 68,
+      "spawnMs": 1205,
+      "providerMs": 3835,
+      "ttftMs": 3852,
+      "updates": 41,
+      "p95GapMs": 63,
+      "inputP95": 9,
+      "active": {
+        "count": 4,
+        "web": 1,
+        "MiB": 488,
+        "pct": 1.76
+      },
+      "requests": 1,
+      "peakChildren": 0,
+      "teamDuring": {
+        "count": 4,
+        "web": 1,
+        "MiB": 489,
+        "pct": 1.38
+      },
+      "agentsActive": 0,
+      "team": {
+        "spawnMs": 68,
+        "providerMs": 2695,
+        "ttftMs": 2780,
+        "updates": 82,
+        "p95GapMs": 64,
+        "inputP95": 46,
+        "active": {
+          "count": 4,
+          "web": 1,
+          "MiB": 499,
+          "pct": 2.77
+        },
+        "requests": 5,
+        "peakChildren": 2
+      },
+      "agentsDone": 0,
+      "browser": {
+        "count": 5,
+        "web": 2,
+        "MiB": 632,
+        "pct": 1.46
+      },
+      "terminalAndBrowser": {
+        "count": 5,
+        "web": 2,
+        "MiB": 633,
+        "pct": 1.09
+      }
+    }
+  ]
+}

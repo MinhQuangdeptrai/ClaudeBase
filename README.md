@@ -4,30 +4,31 @@ ClaudeBase is an independent graphical interface for your installed Claude Code.
 
 ## Start
 
-1. Extract the entire **ClaudeBase-1.2-win32-x64.zip** archive. Double-click **ClaudeBase.exe** in the extracted folder. Keep the adjacent DLLs, resources and locales with it. This portable build is unsigned. No Node installation or development command is needed to use it.
+1. Extract the entire **ClaudeBase-1.3-win32-x64.zip** archive. Double-click **ClaudeBase.exe** in the extracted folder. Keep the adjacent DLLs, resources and locales with it. This portable build is unsigned. No Node installation or development command is needed to use it.
 2. Make sure the native Windows **claude.exe** is installed and working for your account. The app checks your user installation and PATH. Open Settings to see the detected version and path.
 3. Select **Open folder** or a recent Claude project. Verify the full path in the trust dialog. Only approve folders whose project settings, hooks, tools and MCP servers you trust. Claude Code can run code with your account's access.
 4. Start a new session or choose a native session from the sidebar. Write a request and press Enter. Shift+Enter adds a line. The suggestion buttons only fill the input. They never submit it automatically.
 5. Open activity rows to inspect inputs and results. **Allow once** answers the pending Claude request. **Deny** refuses it. Existing Claude rules and hooks can act before this dialog. Read commands carefully. Redaction can hide sensitive parts of arguments.
 6. Use **Review** to review Git status and text diffs, then click the arrow to open an existing project file in VS Code or Notepad. Changes include work from other applications. Use refresh after external edits.
 
-## Workspace in 1.2
+## Workspace in 1.3
 
-Close an older instance before launching 1.2. Both use the same profile and native Claude history. The new distribution lives in a separate folder.
+Close an older instance before launching 1.3. Both use the same profile and native Claude history. The new distribution lives in a separate folder.
 
-**Clawd** uses an optional, separately cloned [Clawd Buddy renderer](docs/CLAWD.md) at the top right of the prompt. Its original frames respond to live turn and tool events. Toggle it under Settings → Appearance. The external checkout is excluded from distribution.
+**Clawd** uses the separately cloned [Claude Pet library](docs/CLAWD.md). Its artwork is excluded from both distributions. Settings → Clawd controls visibility and motion. Read [the 1.3 verification and limitations](docs/VERIFICATION.md) before deploying.
 
 After opening a trusted project, use **Panels** at the top right or **+** inside the panel. Drag the left edge to resize it. The expand button fills the workspace. The panel icon hides a tab while keeping it alive.
 
 - **Files** expands folders and previews bounded UTF-8 text. Select the paperclip in a preview to reference the file in chat. The preview skips sensitive files and links.
 - **Browser** loads HTTPS sites and local HTTP development servers. Enter a URL or click a localhost port. A failed load stays visible until you retry or navigate. The home icon clears the preview and its navigation history. The panel never starts a server. It uses a separate in-memory browser session, with no access to the app bridge. Downloads, popups and permission requests are blocked.
-- **Terminal** starts an interactive PowerShell in the project. Ctrl + backtick toggles it from chat. A terminal runs with your Windows account privileges. Closing its tab stops the process tree.
+- **Terminal** starts an interactive PowerShell in the project. Ctrl + backtick toggles it from chat. A terminal runs with your Windows account privileges. Choose Keep running to reopen it later or Stop terminal to terminate its managed tree.
 - **Claude Code terminal** starts a separate interactive CLI in that folder. Use the standalone terminal icon in the main header to resume a saved GUI session externally.
-- **Review** shows the current Git diff. Ask Claude fills the composer with a review request. Read it before submitting.
+- **Review** compares uncommitted files, branch commits and the last observed turn. Changes during a turn can include concurrent user edits. No automatic rollback.
+- **Computer Use** is an optional read-only DeskDive status panel, disabled by default under Settings → MCP Servers. No MCP server or desktop driver ships with this application.
 
 **Full access** is in the permission menu next to the prompt. This explicitly requests Claude Code's bypassPermissions mode. It can run commands and change or delete files outside the project without prompting. The host asks for confirmation, highlights the selection, and clears it on session selection, project switch or restart. It does not modify Windows privileges. Deny prompts is also available for refusing anything that would need interactive approval.
 
-The **model** menu displays the configured IDs from Claude settings and any models reported by the CLI. The default selection follows Claude. Hover over truncated text or open the menu to see the full ID. An explicit override stays selected until changed. **Effort** shows a horizontal slider with Default and the reported levels for the selected model. Click a label, drag the thumb or use the arrow keys. The same dialog controls Ultracode independently. The chat retains requests in memory. Claude Code may cap effort or ignore unsupported options. Ultracode can increase token use. See [model and command details](docs/catalog.md).
+The **model** menu displays the configured IDs from Claude settings and any models reported by the CLI. The default selection follows Claude. Hover over truncated text or open the menu to see the full ID. An explicit override stays selected until changed. **Effort** shows a horizontal slider with Default and the reported levels for the selected model. Click a label, drag the thumb or use the arrow keys. The popover applies changes immediately for the next submission. Thinking and Ultracode have separate controls. The chat retains requests in memory. Claude Code may cap effort or ignore unsupported options. Ultracode can increase token use. See [model and command details](docs/catalog.md).
 
 Type a slash to see suggestions. Use the arrow keys and Tab to insert a command. The slash button opens the searchable list with Chat and Terminal filters. For terminal commands, wait until the interactive CLI is ready before clicking Insert. The button types the command without submitting it.
 
@@ -37,7 +38,7 @@ Focus the prompt and paste a screenshot with **Ctrl+V**, drop image files onto t
 
 Supported image types are PNG, JPEG, GIF and WebP. Treat animations as first-frame only. Use up to eight images per message, at most 5 MiB each, 15 MiB combined and 8,000 pixels per side. Large images may be resized by Claude Code. Individual gateways and models may impose smaller limits. Remove images or change the model if the provider rejects the request.
 
-Sending shares the images, including any embedded metadata, with Claude Code and its configured provider. No separate vision API or recognition service is involved. The app encrypts temporary copies and keeps the key only in memory. Successful completion, removal, forgetting a project or exit clears the corresponding temporary data. A failed or interrupted turn keeps attachments available for retry. Startup removes stale encrypted copies. Claude Code owns its native transcripts and media retention. History can show an attachment marker in place of a thumbnail.
+Sending shares the images, including any embedded metadata, with Claude Code and its configured provider. No separate vision API or recognition service is involved. The app encrypts temporary copies and keeps the key only in memory. Successful completion, removal, forgetting a project or exit clears the corresponding temporary data. A failed or interrupted turn keeps attachments available for retry. Startup removes stale encrypted copies. Claude Code owns its native transcripts and media retention. Session previews load on demand from available native image blocks.
 
 ## Sessions and controls
 
@@ -78,9 +79,9 @@ $env:CLAUDEBASE_NATIVE_TEST = '1'
 npm test
 Remove-Item Env:CLAUDEBASE_NATIVE_TEST
 npm run package
-npm run test:desktop -- release/ClaudeBase-1.2/ClaudeBase.exe
+npm run test:desktop -- release/ClaudeBase-1.3/ClaudeBase.exe
 ```
 
-The native and desktop tests require an installed Claude CLI. They isolate configuration and use a local test provider. They make no intentional calls to a paid model. The desktop test opens real windows and substitutes the project-selection and trust dialog responses. Without the opt-in variable, npm test skips the native provider test. The build produces release/ClaudeBase-1.2 and release/ClaudeBase-1.2-win32-x64.zip.
+The native and desktop tests require an installed Claude CLI. They isolate configuration and use a local test provider. They make no intentional calls to a paid model. The desktop test opens real windows and substitutes the project-selection and trust dialog responses. Without the opt-in variable, npm test skips the native provider test. The build produces release/ClaudeBase-1.3 and release/ClaudeBase-1.3-win32-x64.zip.
 
 See [architecture and development](docs/PLAN.md), [execution](docs/engine.md), [workspaces](docs/workspace.md) and [verification](docs/VERIFICATION.md). The original ClaudeBase code is MIT licensed. The packaged folder includes Electron and Chromium notices and THIRD-PARTY.txt. The Anthropic SDK is subject to Anthropic's terms. Claude Code is installed separately. The Hermes archive was reviewed as a reference only.

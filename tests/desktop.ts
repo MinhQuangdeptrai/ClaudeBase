@@ -1,7 +1,7 @@
 import { _electron as electron, type ElectronApplication } from 'playwright-core'
 import { createServer } from 'node:http'
 import sharp from 'sharp'
-import { mkdir, readdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { writeFile, mkdir, readdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -416,6 +416,11 @@ try {
         webContents.getAllWebContents().some((c) => c.getTitle() === 'Example Domain'),
       ),
     )
+    const capture = await app!.evaluate(async ({ webContents }) => {
+      const site = webContents.getAllWebContents().find((c) => c.getTitle() === 'Example Domain')
+      return (await site!.capturePage()).toPNG().toString('base64')
+    })
+    await writeFile('.test/browser-https.png', Buffer.from(capture, 'base64'))
     console.log('PASS HTTPS example.com')
   } else {
     await address.fill(origin + '/preview')
@@ -448,6 +453,11 @@ try {
   await w.getByTitle('Add panel tab').click()
   await w.screenshot({ path: '.test/menu.png' })
   await w.locator('.panelmenu').getByText('Review').click()
+  const a = w.getByRole('tab', { name: 'Review', exact: true })
+  const b = w.getByRole('tab', { name: 'Files', exact: true })
+  const beforeMove = await w.getByRole('tab').allTextContents()
+  await a.dragTo(b)
+  assert.notDeepEqual(await w.getByRole('tab').allTextContents(), beforeMove)
   await w.locator('.panelbar button[title=Terminal]').click()
   await w.locator('.xterm-rows').filter({ hasText: '123' }).waitFor()
   await w.getByTitle('Close Terminal', { exact: true }).click()

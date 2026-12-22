@@ -1,34 +1,30 @@
-# Clawd trong ClaudeBase
+# Clawd trong ClaudeBase 1.3
 
-ClaudeBase đọc bộ hiển thị có sẵn từ [Clawd Buddy 1.4.0](https://github.com/zhanbodev/clawd-buddy/tree/78673f1773552ab794487c1e5df30bd325b1f6bb) của zhanbodev. Bản tham chiếu này không có tệp giấy phép cho phép phân phối lại. Hai gói ZIP chỉ chứa mã tích hợp của ClaudeBase. Không cài plugin vào Claude Code.
+ClaudeBase dùng [Claude Pet của yuyongyan](https://github.com/yuyongyan29-dev/claude-pet/tree/5d1fd93b2ee60621d87c0c50303577df3811fe45) làm nguồn chuyển động. [NOTICE](Claude-Pet-NOTICE.txt) loại trừ nhân vật, hình, dữ liệu điểm ảnh và clip khỏi [giấy phép MIT của mã nguồn](Claude-Pet-LICENSE.txt). Chỉ dùng tài sản nếu bạn có quyền sử dụng. Bản phân phối và ZIP mã nguồn không chứa các tài sản này.
 
-Máy phát triển đã có bản clone tại `%LOCALAPPDATA%\ClaudeBase\clawd-buddy`. Nếu chuyển sang máy khác, có thể dùng bản clone của chính bạn ở vị trí đó hoặc trong thư mục `clawd-buddy` cạnh ClaudeBase.exe. Với thư mục đích mới, có thể dùng PowerShell như sau.
+Trên máy đã thiết lập, bản clone ở `%LOCALAPPDATA%\ClaudeBase\claude-pet`. Khi chuyển máy, người có quyền dùng tài sản có thể chuẩn bị bản clone riêng trong PowerShell.
 
 ```powershell
-$folder = Join-Path $env:LOCALAPPDATA 'ClaudeBase\clawd-buddy'
-git clone https://github.com/zhanbodev/clawd-buddy.git $folder
-git -C $folder checkout --detach 78673f1773552ab794487c1e5df30bd325b1f6bb
+git clone https://github.com/yuyongyan29-dev/claude-pet.git "$env:LOCALAPPDATA\ClaudeBase\claude-pet"
+git -C "$env:LOCALAPPDATA\ClaudeBase\claude-pet" checkout --detach 5d1fd93b2ee60621d87c0c50303577df3811fe45
 ```
 
-Khởi động lại ứng dụng. Trong **Settings → Appearance**, chọn **Show Clawd above the prompt** để hiện hoặc ẩn. Tùy chọn được lưu trên máy. Khi thiếu tệp hoặc nội dung không khớp phiên bản đã kiểm tra, khung chat và Effort vẫn dùng được.
+Khởi động lại ClaudeBase. Ứng dụng chỉ đọc hai đối tượng JSON trong `clawd-pet/hooks/sprites.ts` sau khi kiểm tra SHA-256 của tệp đã chuẩn hóa xuống dòng. Không chạy mã trong bản clone, đăng ký hook, hoặc cài mod. Nếu thiếu tệp hay mã băm sai, ứng dụng dùng dấu hiệu ClaudeBase cho avatar và ẩn linh vật trên ô nhập. Có thể tắt hoạt ảnh hoặc ẩn riêng linh vật trong **Settings → Clawd**. Chế độ giảm chuyển động của Windows được ưu tiên.
 
-## Phạm vi tích hợp
+## Liên kết với CLI
 
-ClaudeBase dùng chế độ desktop có sẵn với khung cảnh tắt, tương đương `/clawd scene off`. Mã gốc tự chọn hình, chuyển động, thời gian và chú thích theo [các hook của Clawd Buddy](https://github.com/zhanbodev/clawd-buddy/blob/78673f1773552ab794487c1e5df30bd325b1f6bb/hooks/register.js). Nhấp trái gửi cùng tín hiệu như ở giao diện terminal của kho gốc.
-
-| Tình huống | Hành vi gốc |
+| Tín hiệu | Hiển thị |
 | --- | --- |
-| Chờ | Đứng ở viền trên bên phải, chớp mắt và nhìn hai bên. |
-| Nhấp trái khi rảnh | Nhảy, giơ tay, nháy mắt và đảo mắt. Trong khi làm việc hoặc ăn mừng, Clawd bỏ qua thao tác này. |
-| CLI bắt đầu lượt | Chuyển sang suy nghĩ và kết thúc phản ứng trước đó. |
-| Read | Đọc tài liệu. |
-| Edit, Write, NotebookEdit | Gõ trên máy tính và hiện bong bóng mã. |
-| Bash | Chạy. |
-| Grep, Glob, WebSearch, WebFetch | Tìm kiếm bằng kính lúp. |
-| Công cụ khác hoặc sau 3 giây không có lời gọi mới | Trở về tư thế suy nghĩ. |
-| Hoàn tất | Lượt kéo dài ít nhất 5 giây được ăn mừng ngẫu nhiên bằng tiệc hoặc pháo hoa trong 30 khung hình. Lượt ngắn trở về chờ. |
-| Dừng hoặc lỗi | Hủy trạng thái làm việc. |
+| Không có lượt đang chạy | Đứng yên, xen kẽ các cử chỉ trong danh sách FLOURISH |
+| Khởi tạo lượt thành công | Mở laptop, lặp khung 2–33 ở tốc độ 12 fps |
+| Read, Grep, Glob, WebFetch, WebSearch | Nhóm tìm kiếm trong TOOL_BEATS |
+| Edit, Write, NotebookEdit, MultiEdit | Nhóm chỉnh sửa |
+| Bash, Agent, Task và công cụ khác | Nhóm shell, agent hoặc làm việc. Các phản ứng ngắn theo xác suất sau kết quả, cách nhau ít nhất ba giây |
+| Đang xin phép hoặc hỏi | Dừng gõ, vẫy tay |
+| Thành công, lỗi hoặc ngắt | Gập laptop và ăn mừng, thất vọng hoặc đứng yên |
+| Chạm một, hai đến ba, bốn lần trong chuỗi cách nhau dưới 1,5 giây | Vẫy tay, nhảy, chóng mặt |
+| Trả lời đang phát và agent đang chạy | Avatar dùng chung bộ giải mã. Avatar cũ đứng yên |
 
-Thành phần chỉ nhận sự kiện của phiên đang xem. Mỗi lần rời phiên, bộ hiển thị và đồng hồ được giải phóng. Khi quay lại lượt đang chạy, ứng dụng truyền thời điểm bắt đầu và thông tin công cụ gần nhất. Lịch sử cũ không phát lại hoạt ảnh. Chú thích đọc và sửa chỉ nhận tên tệp. Không truyền nội dung chat, đối số công cụ đầy đủ hay khóa tài khoản. Mức Effort và Ultracode không đi qua thành phần này.
+**Ultracode** được yêu cầu riêng cho lượt tiếp theo. Chỉ khi CLI báo đã nhận cấu hình lúc khởi tạo và liệt kê Workflow, linh vật mới đổi bảng màu. Điều này không chứng minh nhà cung cấp hỗ trợ mọi tính năng hay đã thực thi workflow. Không suy luận từ nội dung prompt. Mỗi lần chuyển chế độ có một hiệu ứng 700 ms. Tên và bảng màu trả lời được khôi phục bằng mã băm của ID phiên và ID tin nhắn lưu trong hồ sơ ứng dụng. Những phiên không có bằng chứng dùng màu mặc định. Không áp dụng màu Super cho agent khi thiếu xác nhận riêng.
 
-Kho gốc còn có cảnh thành phố theo giờ với câu cá, gõ máy, chăm cây và ngủ, trò chơi chạy, nghe nhạc trên macOS, gợi ý lệnh và chat phụ có model riêng. Các chế độ này nằm ngoài phần hiển thị Clawd đơn lẻ trên viền khung nhập. ClaudeBase không mở chat phụ, thu âm hay đăng ký lệnh của mod. Mô-đun hiển thị chạy trong Web Worker riêng, chỉ nạp ba tệp theo mã kiểm tra SHA-256. Hai tệp cho cảnh và trò chơi là các import tĩnh bắt buộc của bộ hiển thị gốc.
+ClaudeBase giữ Clawd tại viền ô nhập. Các thao tác đi lại toàn màn hình, trò chơi nuôi thú, vật phẩm, mũ, lệnh mod, hệ thống cấp độ và dữ liệu riêng của mod nằm ngoài phạm vi tích hợp. Các clip tĩnh tại chỗ dùng chung thư viện 25 sprite, 26 clip và 1.093 khung, không nhân đôi dữ liệu. Không có API công khai cho từng bước suy luận nội bộ. Hoạt ảnh làm việc dựa vào vòng đời lượt và công cụ quan sát được.
