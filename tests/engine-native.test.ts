@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, readFile, stat, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { RunEvent } from '../src/shared.js'
+import sharp from 'sharp'
 
 import { respond } from './provider.js'
 
@@ -25,6 +26,13 @@ test(
     let reject = false
     let write: string | undefined
     const calls: string[] = []
+    const png = await sharp({
+      create: { width: 80, height: 48, channels: 3, background: '#912ef0' },
+    })
+      .png()
+      .toBuffer()
+    const image = { media_type: 'image/png' as const, data: png.toString('base64') }
+    let forwardedImage: unknown
     const server = createServer(async (req, res) => {
       if (!req.url?.startsWith('/v1/messages')) {
         res.writeHead(404).end()
@@ -38,6 +46,10 @@ test(
         return
       }
       calls.push(JSON.stringify(payload.messages))
+      for (const message of payload.messages) {
+        if (Array.isArray(message.content))
+          for (const block of message.content) if (block.type === 'image') forwardedImage ??= block.source
+      }
       if (reject) {
         res.writeHead(401, { 'content-type': 'application/json' })
         res.end(
@@ -105,7 +117,15 @@ test(
       })
       const timeout = setTimeout(() => engine.stop(id), 20000)
       try {
-        await engine.run({ cwd, id, prompt, resume, model: 'sonnet', mode: 'manual' })
+        await engine.run({
+          cwd,
+          id,
+          prompt,
+          resume,
+          model: 'sonnet',
+          mode: 'manual',
+          images: resume ? undefined : [image],
+        })
         await ended
         const last = events.at(-1)
         assert(last?.type === 'end')
@@ -122,6 +142,8 @@ test(
     }
     write = join(cwd, 'allowed.txt')
     const first = await run('fixture-one はじめまして', false, true)
+    assert.deepEqual(forwardedImage, { type: 'base64', ...image })
+    assert(!JSON.stringify(first).includes(image.data), 'Image bytes must stay out of activity events')
     assert(first.some((e) => e.type === 'approval'))
     assert(first.some((e) => e.type === 'delta'))
     assert(first.some((e) => e.type === 'entry' && e.entry.kind === 'result' && !e.entry.failed))

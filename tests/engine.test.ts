@@ -25,7 +25,12 @@ const ok = {
   usage: { input_tokens: 2, output_tokens: 3 },
 }
 const inspector = async () => ({ path: 'fixture', version: '2.1.355' })
-function fixture(simulate: (input: { prompt: string; options: Options }) => AsyncGenerator<unknown>) {
+function fixture(
+  simulate: (input: {
+    prompt: Parameters<typeof query>[0]['prompt']
+    options: Options
+  }) => AsyncGenerator<unknown>,
+) {
   const events: RunEvent[] = []
   let finish!: () => void
   const end = new Promise<void>((resolve) => {
@@ -87,6 +92,37 @@ test('native session and model passed once, no automatic grants or prompt sugges
   assert(events[0].type === 'init' && events[0].commands.join() === 'compact')
   assert(events[3].type === 'end' && events[3].status === 'done' && events[3].usage?.duration === 12)
   assert(!JSON.stringify(events).includes('hidden'))
+})
+
+test('multiple images travel in order in one native message, including an image-only prompt', async () => {
+  const r = request()
+  r.prompt = ''
+  r.images = [
+    { media_type: 'image/jpeg', data: 'aGVsbG8=' },
+    { media_type: 'image/webp', data: 'd29ybGQ=' },
+    { media_type: 'image/gif', data: 'aW1hZ2U=' },
+  ]
+  const { events, engine, end } = fixture(async function* ({ prompt }) {
+    assert(typeof prompt !== 'string')
+    const messages = []
+    for await (const message of prompt) messages.push(message)
+    assert.deepEqual(messages, [
+      {
+        type: 'user',
+        session_id: r.id,
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: r.images!.map((image) => ({ type: 'image', source: { type: 'base64', ...image } })),
+        },
+      },
+    ])
+    yield ok
+  })
+  await engine.run(r)
+  await end
+  const last = events.at(-1)
+  assert(last?.type === 'end' && last.status === 'done')
 })
 
 test('one-shot permissions keep verbatim input, redact previews, reject stale answers', async () => {

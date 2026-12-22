@@ -4,7 +4,7 @@ export interface History {entries:Entry[]; more:boolean; next:number}
 export interface Change {path:string; status:string}
 export interface Git {branch:string; changes:Change[]; note?:string}
 export interface Detection {path:string; version:string; error?:string}
-export interface Run {cwd:string; id:string; resume:boolean; prompt:string; model:string; mode:'manual'|'plan'|'acceptEdits'}
+export interface Run {cwd:string; id:string; resume:boolean; prompt:string; model:string; mode:'manual'|'plan'|'acceptEdits'; images?:{media_type:'image/jpeg'|'image/png'|'image/gif'|'image/webp'; data:string}[]}
 export interface Usage {input?:number; output?:number; cost?:number; duration?:number; context?:number; limit?:number}
 export interface Approval {requestId:string; tool:string; input:Record<string,unknown>; reason?:string}
 export type EventData =

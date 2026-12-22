@@ -10,6 +10,7 @@ import {
   type CanUseTool,
   type PermissionResult,
   type Query,
+  type SDKUserMessage,
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { Detection, EventData, Run, RunEvent, Usage } from './shared.js'
@@ -72,6 +73,26 @@ interface Turn {
   query?: Query
 }
 const deny: PermissionResult = { behavior: 'deny', message: 'The user declined or cancelled this request.' }
+
+// Send image bytes with the user's single message. There is no temporary
+// workspace file, file-reading prompt or secondary model invocation.
+async function* withImages(run: Run): AsyncGenerator<SDKUserMessage> {
+  yield {
+    type: 'user',
+    session_id: run.id,
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: [
+        ...(run.images ?? []).map(({ media_type, data }) => ({
+          type: 'image' as const,
+          source: { type: 'base64' as const, media_type, data },
+        })),
+        ...(run.prompt.trim() ? [{ type: 'text' as const, text: run.prompt }] : []),
+      ],
+    },
+  }
+}
 
 function ask(turn: Turn, send: Send): CanUseTool {
   return async (tool, input, { signal, decisionReason, title, mcpServer }) => {
@@ -247,7 +268,7 @@ export class Engine {
         throw Error('CLI supervisor missing. Repair the ClaudeBase installation.')
       if (turn.abort.signal.aborted) return
       const q = (turn.query = this.start({
-        prompt: r.prompt,
+        prompt: r.images?.length ? withImages(r) : r.prompt,
         options: {
           cwd: r.cwd,
           pathToClaudeCodeExecutable: d.path,
