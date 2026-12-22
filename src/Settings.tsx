@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
 import type { Chat } from './state'
-import { Pet } from './Clawd'
+import { locatePet } from './Clawd'
 import { usageDetail } from './Processing'
 type Switch = [boolean, (next: boolean) => void]
 function Toggle({ value: [on, change], title }: { value: Switch; title: string }) {
@@ -97,13 +97,8 @@ export function Settings({
         <Toggle value={show} title="Show Clawd above the prompt" />
         <Toggle value={animate} title="Animate Clawd" />
         <p>Reduced motion follows Windows.</p>
-        {available === false ? (
-          <p>Claude Pet unavailable. See docs/CLAWD.md for the local checkout.</p>
-        ) : (
-          <div className="samples">
-            <Pet /> Normal <Pet superMode /> Ultracode
-          </div>
-        )}
+        {available===false?<p>Claude Pet unavailable. Local sprites.ts missing or incompatible. See docs/CLAWD.md.</p>:available&&<p>Verified local Claude Pet library</p>}
+        <button className="row" onClick={locatePet}>Choose local sprites.ts…</button>
       </>,
     ],
     ['Performance', 'cpu memory diagnostics processes', <Metrics />],
@@ -203,7 +198,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.3</h3>
+        <h3>ClaudeBase 1.4</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

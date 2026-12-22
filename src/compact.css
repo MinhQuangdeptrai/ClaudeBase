@@ -423,27 +423,11 @@ article .switchRaw + .icon {
   transform-origin: 42% 100%;
   flex: none;
 }
-.clawd .pet {
-  width: 99px;
-  height: 82.5px;
-  clip-path: inset(24% 10% 0 7%);
-}
-.clawd {
-  right: 0;
-  bottom: 100%;
-}
-article .pet,
-.replying .pet,
-.agent .pet {
-  margin: -12px -6px 0 -4px;
-}
-.replying {
-  font-size: 13px;
-  font-weight: 550;
-  display: flex;
-  gap: 8px;
-  margin: 18px 0 6px;
-}
+.clawd .pet{width:90px;height:75px;transform-origin:center bottom}
+.clawd{left:0;right:auto;bottom:100%;width:90px;height:75px;}
+.clawd span{position:absolute;top:0;text-align:center;width:100%;white-space:nowrap}
+.petMissing{position:absolute;bottom:100%;right:0;font-size:11px;color:var(--dim)}
+.agent .pet{margin:-12px -6px 0 -4px}
 .ultra {
   color: var(--purple);
 }

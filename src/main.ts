@@ -1,5 +1,5 @@
 import { shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
-import { join, relative } from 'node:path'
+import { join,relative,dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -226,7 +226,21 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     grant = { cwd, id }
     return true
   },
-  pet,
+  async pet(choose){
+   const config=join(app.getPath('userData'),'pet-location.txt')
+   if(choose===true){
+    const out=await dialog.showOpenDialog(win,{title:'Choose Claude Pet • clawd-pet/hooks/sprites.ts',filters:[{name:'Claude Pet sprite data',extensions:['ts']}],properties:['openFile']})
+    if(out.canceled)return null
+    const file=out.filePaths[0]
+    check(/^[a-z]:[\\/]/i.test(file),'Choose a local file.')
+    const data=await pet(file)
+    check(data,'The file does not match the supported Claude Pet version. See docs/CLAWD.md.')
+    writeFileSync(config,file)
+    return data
+   }
+   const chosen=await readFile(config,'utf8').catch(()=>'')
+   return (/^[a-z]:[\\/]/i.test(chosen)?await pet(chosen):null)??await pet()??await pet(join(dirname(process.execPath),'claude-pet','clawd-pet','hooks','sprites.ts'))
+  },
   async diagnostics() {
     const metrics = app.getAppMetrics()
     return {

@@ -54,7 +54,7 @@ import './compact.css'
 import { Progress, Tokens } from './Processing'
 import { Panel, PanelButtons, usePanels } from './Panel'
 import { Models, Efforts, CommandList } from './Controls'
-import { Clawd, Pet, Motion } from './Clawd'
+import { Clawd, Motion } from './Clawd'
 import type { Catalog } from './catalog'
 
 const api = window.base
@@ -138,6 +138,14 @@ function App() {
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
   const [animate, setAnimate] = useState(() => localStorage.getItem('clawd.still') !== 'true')
+  const [visible,setVisible]=useState(!document.hidden)
+  useEffect(()=>{
+    const media=matchMedia('(prefers-reduced-motion: reduce)')
+    const update=()=>setVisible(!media.matches&&!document.hidden)
+    update()
+    media.addEventListener('change',update);document.addEventListener('visibilitychange',update)
+    return()=>{media.removeEventListener('change',update);document.removeEventListener('visibilitychange',update)}
+  },[])
   const [showClawd, setShowClawd] = useState(() => localStorage.getItem('clawd.hidden') !== 'true')
   const [clawdAvailable, setClawdAvailable] = useState<boolean>()
   const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
@@ -906,7 +914,7 @@ function App() {
     </>
   )
   return (
-    <Motion.Provider value={animate}>
+    <Motion.Provider value={animate&&visible&&view!=='Settings'&&!(panels.wide&&panels.active)}>
       <div
         className={'app ' + p.theme}
         onPaste={(e) => {
@@ -1160,21 +1168,6 @@ function App() {
                           session={c.id}
                           zoom={zoom}
                         />
-                        {active(c) && c.partial && (
-                          <header className={'replying ' + (c.confirmedUltra ? 'ultra' : '')}>
-                            <Pet
-                              phase={
-                                c.status === 'stopping'
-                                  ? 'static'
-                                  : c.waiting || c.approvals.length
-                                    ? 'waiting'
-                                    : 'working'
-                              }
-                              superMode={c.confirmedUltra}
-                            />
-                            Clawd
-                          </header>
-                        )}
                         {active(c) && <Stream chat={c} follow={follow} />}
                         {active(c) && <Progress chat={c} />}
                         {visited && (

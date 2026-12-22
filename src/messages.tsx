@@ -27,12 +27,12 @@ import {
 } from 'lucide-react'
 import type { Entry, Approval } from './shared'
 import { basename } from './state'
-export function CopyText({ value }: { value: string }) {
+export function CopyText({value,label='Copy'}:{value:string;label?:string}) {
   const [ok, set] = useState(false)
   return (
     <button
       className="icon"
-      title={ok ? 'Copied' : 'Copy'}
+      title={ok ? 'Copied' : label}
       onClick={async () => {
         await navigator.clipboard.writeText(value)
         set(true)
@@ -293,7 +293,6 @@ const Row = memo(function Row({
   superMode,
   turn,
 }: Location & { e: Entry; result?: Entry; running?: boolean; superMode?: boolean; turn?: Git }) {
-  const [raw, setRaw] = useState(false)
   if (e.kind === 'user')
     return (
       <div className="user">
@@ -313,22 +312,13 @@ const Row = memo(function Row({
     )
   if (e.kind === 'assistant')
     return (
-      <article>
-        <header>
-          <Pet phase={running ? 'working' : 'static'} superMode={e.ultra} />
-          <span className={e.ultra ? 'ultra' : ''}>Clawd{e.parent ? ' · Subagent' : ''}</span>
-          <button className="switchRaw" onClick={() => setRaw(!raw)}>
-            {raw ? 'Rich' : 'Raw'}
-          </button>
-          <CopyText value={e.text} />
-        </header>
-        {raw ? (
-          <pre className="raw">{e.text}</pre>
-        ) : /[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
+      <article data-message={e.messageId||rowKey(e)}>
+        {/[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
           <TerminalText text={e.text} />
         ) : (
           <Prose value={e.text} cwd={cwd} />
         )}
+        <div className="replyActions"><CopyText value={e.text} label="Copy response"/></div>
       </article>
     )
   if (e.kind === 'error' || e.kind === 'notice')

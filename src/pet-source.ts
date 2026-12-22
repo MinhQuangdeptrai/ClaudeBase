@@ -15,18 +15,11 @@ export type Library = {
   sprites: Record<string, Sprite>
   clips: Record<string, { sp: string; start: number; end?: number; fps: number }>
 }
-export async function pet(): Promise<Library | null> {
-  if (!process.env.LOCALAPPDATA) return null
-  try {
-    const file = join(
-      process.env.LOCALAPPDATA,
-      'ClaudeBase',
-      'claude-pet',
-      'clawd-pet',
-      'hooks',
-      'sprites.ts',
-    )
-    if ((await stat(file)).size > 2000000) return null
+export async function pet(file=process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'ClaudeBase','claude-pet','clawd-pet','hooks','sprites.ts'):''): Promise<Library | null> {
+  if(!file)return null
+  try{
+    const info=await stat(file)
+    if(!info.isFile()||info.size>2000000)return null
     const raw = (await readFile(file, 'utf8')).replaceAll('\r\n', '\n')
     if (
       createHash('sha256').update(raw).digest('hex') !==

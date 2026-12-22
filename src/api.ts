@@ -44,7 +44,7 @@ export interface API {
   terminalResize(id: string, cols: number, rows: number): Promise<void>
   terminalClose(id: string): Promise<void>
   onTerminal(cb: (e: TerminalEvent) => void): () => void
-  pet(): Promise<import('./pet-source').Library | null>
+  pet(choose?:boolean): Promise<import('./pet-source').Library | null>
   diagnostics(): Promise<{ cpu: number; memory: number; processes: number }>
   prefs(): Promise<Prefs>
   info(): Promise<Detection & { gateway: string }>

@@ -5,6 +5,10 @@ import type { Library, Sprite } from './pet-source'
 import type { Chat } from './state'
 export const Motion = createContext(true)
 let source: Promise<Library | null> | undefined
+export async function locatePet(){
+ const data=await window.base.pet(true)
+ if(data){source=Promise.resolve(data);window.dispatchEvent(new Event('pet-ready'))}
+}
 const cache = new WeakMap<Sprite, Uint8Array[]>()
 export function decode(t: Sprite) {
   const cached = cache.get(t)
@@ -75,8 +79,8 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   const ref = useRef<HTMLCanvasElement>(null)
   const [lib, set] = useState<Library | null>()
   const [caption, say] = useState('')
-  const [motion, allow] = useState(!matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const animate = useContext(Motion) && motion
+  const animate=useContext(Motion)
+  const lane=useRef({x:-1,dir:-1})
   const [purple, recolor] = useState(superMode)
   const last = useRef(superMode)
   const phaseRef = useRef<Phase>(phase)
@@ -88,24 +92,14 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   const recent = useRef(0)
   useEffect(() => {
     let live = true
-    ;(source ??= window.base.pet()).then((data) => {
-      if (live) {
-        set(data)
-        onAvailable?.(!!data)
-      }
+    const load=()=>void (source??=window.base.pet().catch(()=>null)).then(data=>{
+      if(live){set(data);onAvailable?.(!!data)}
+      if(!data)source=undefined
     })
-    return () => {
-      live = false
-      clearTimeout(timeout.current)
-    }
-  }, [])
-  useEffect(() => {
-    if (!large) return
-    const query = matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => allow(!query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [large])
+    load()
+    window.addEventListener('pet-ready',load)
+    return()=>{live=false;window.removeEventListener('pet-ready',load);clearTimeout(timeout.current)}
+  },[])
   useEffect(() => {
     const node = ref.current
     if (!node || !lib || !animate || !large || last.current === superMode) {
@@ -143,10 +137,45 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       ctx = node.getContext('2d')!
     let timer: number,
       draw = () => {}
+    const host=large?node.parentElement!:null
+    const pos=lane.current
+    const idleMode=large&&['idle','done','failed','stopped'].includes(phase)
+    let max=0,walk:Animation|undefined
+    const stopWalk=()=>{
+      if(!host||!walk)return
+      pos.x=host.getBoundingClientRect().left-host.parentElement!.getBoundingClientRect().left-host.parentElement!.clientLeft
+      walk.onfinish=null;walk.cancel();walk=undefined
+      place()
+    }
+    function place(){
+      if(!host)return
+      max=Math.max(0,host.parentElement!.clientWidth-host.offsetWidth)
+      pos.x=Math.max(0,Math.min(max,pos.x<0?max:pos.x))
+      host.style.transform='translateX('+pos.x+'px)'
+    }
+    place()
+    const resize=new ResizeObserver(()=>{
+      const moving=!!walk
+      stopWalk();place()
+      if(moving)play('walk')
+    })
+    if(host)resize.observe(host.parentElement!)
     const previous = phaseRef.current
     phaseRef.current = phase
     function play(name: string) {
       clearTimeout(timer)
+      stopWalk()
+      if(name==='walk'&&host&&max>0){
+        if(pos.x<1)pos.dir=1
+        else if(pos.x>max-1)pos.dir=-1
+        const end=pos.dir>0?max:0
+        node.style.scale=pos.dir+' 1'
+        walk=host.animate([{transform:host.style.transform},{transform:'translateX('+end+'px)'}],{duration:Math.max(200,Math.abs(pos.x-end)*15),fill:'forwards'})
+        walk.onfinish=()=>{
+          stopWalk();pos.x=end;pos.dir*=-1;place()
+          play(Math.random()<.6?'stand':choose(idle))
+        }
+      }else node.style.scale='1'
       const clip =
         name === 'stand'
           ? { sp: 'Swaying', start: 0, end: 0, fps: 1 }
@@ -171,16 +200,12 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
         draw()
         if (!animate || phase === 'static') return
         if (name === 'stand') {
-          if (large && phase !== 'stopped')
-            timer = window.setTimeout(
-              () => play(phase === 'waiting' ? 'wave' : choose(idle)),
-              5000 + Math.random() * 8000,
-            )
+          if(idleMode||phase==='waiting')timer=window.setTimeout(()=>play(phase==='waiting'?'wave':'walk'),phase==='waiting'?7000:900+Math.random()*1300)
           return
         }
         timer = window.setTimeout(() => {
           if (n < end) n++
-          else if (name === 'laptop' && phase === 'working') n = clip.start
+          else if ((name==='walk'&&walk)||(name === 'laptop' && phase === 'working')) n = clip.start
           else {
             play(
               name === 'laptopOut' && phase === 'done'
@@ -210,9 +235,9 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
                 : phase === 'failed'
                   ? 'disappointed'
                   : 'stand'
-              : 'stand',
+              : idleMode?'walk':'stand',
     )
-    return () => clearTimeout(timer)
+    return ()=>{resize.disconnect();clearTimeout(timer);stopWalk();actions.current={play:()=>{},paint:()=>{}}}
   }, [lib, phase, animate, large])
   useEffect(() => {
     if (!animate || !beat || phase !== 'working') return
@@ -237,7 +262,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       ),
     )
   }, [beat])
-  if (!lib) return large ? null : <i className="mark" />
+  if(!lib)return large&&lib===null?<button className="petMissing" title="Local Claude Pet sprites.ts missing or incompatible. Choose a supported copy." onClick={locatePet}>Claude Pet unavailable · Locate file</button>:null
   const pet = (
     <canvas
       width={48}
@@ -278,7 +303,7 @@ export function Clawd({ chat: c, onAvailable }: { chat: Chat; onAvailable: (v: b
         ? 'waiting'
         : c.turn
           ? 'working'
-          : 'idle'
+          : 'static'
       : c.status === 'stopping'
         ? 'stopped'
         : c.status
