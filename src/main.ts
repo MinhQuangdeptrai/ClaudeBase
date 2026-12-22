@@ -1,5 +1,7 @@
+import { freemem } from 'node:os'
+import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
 import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
-import { join, relative, dirname } from 'node:path'
+import { join, relative, dirname, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -23,7 +25,20 @@ const page = join(import.meta.dirname, 'index.html')
 let win: BrowserWindow
 let browser: PreviewBrowser
 let grant: { cwd: string; id: string } | undefined
+let updating = false
+let lastUpdate = ''
+let availableVersion = ''
+let desk: { id: string; cwd: string; exe: string } | undefined
+const nativeOwners = new Map<string, string>()
+const nativeIds = new Map<string, string>()
+let probing = 0
 const ptys = new TerminalService((e) => {
+  if (e.exit !== undefined) {
+    const path = nativeOwners.get(e.id)
+    if (path) terminals.delete(path)
+    nativeOwners.delete(e.id)
+    nativeIds.delete(e.id)
+  }
   if (!win.isDestroyed()) win.webContents.send('terminal', e)
 })
 let quitting = false
@@ -43,7 +58,7 @@ const replyKey = (id: string, message: string) =>
     .update(id + '\0' + message)
     .digest('hex')
 let modeChanged = false
-const prefs: Prefs = { roots: [], cwd: '', selected: {}, theme: 'dark', model: '', interrupted: {} }
+const prefs: Prefs = { roots: [], cwd: '', selected: {}, theme: 'deep', model: '', interrupted: {} }
 try {
   const p = JSON.parse(readFileSync(prefsFile, 'utf8'))
   if (
@@ -51,7 +66,7 @@ try {
     p.roots.every((x: unknown) => typeof x === 'string') &&
     p.selected &&
     p.interrupted &&
-    ['dark', 'light', 'system'].includes(p.theme)
+    ['deep', 'dark', 'light', 'system'].includes(p.theme)
   )
     Object.assign(prefs, p)
 } catch {}
@@ -90,31 +105,43 @@ async function session(cwd: string, id: string) {
 }
 async function available(cwd: string, id: string) {
   check(
-    !busy.has(cwd) && !terminals.has(cwd) && ![...busy.values()].includes(id),
+    ![...nativeIds.values()].includes(id) &&
+      !busy.has(cwd) &&
+      !terminals.has(cwd) &&
+      ![...busy.values()].includes(id),
     'A turn or console is active here. Stop it or switch projects.',
   )
   if (!id) return
-  const dir = join(home, 'sessions')
-  for (const file of await readdir(dir).catch(() => [] as string[])) {
-    if (!/^\d+\.json$/.test(file)) continue
-    let alive = false
-    try {
-      const info = JSON.parse(await readFile(join(dir, file), 'utf8'))
-      if (info.sessionId === id && Number.isInteger(info.pid) && info.pid > 0) {
-        process.kill(info.pid, 0)
-        alive = true
-      }
-    } catch {}
-    check(!alive, 'This session is open in another Claude process. Close it first.')
-  }
+  check(
+    !(await liveSessions(home)).includes(id),
+    'This session is open in another Claude process. Close it first.',
+  )
 }
+const state = new Map<string, { time: number; status: string; waiting: Set<string> }>()
 function event(e: RunEvent) {
+  if (e.type !== 'review') {
+    const entry = state.get(e.id) || { status: 'running', time: Date.now(), waiting: new Set<string>() }
+    entry.time = Date.now()
+    if (e.type === 'approval') entry.waiting.add(e.approval.requestId)
+    if (e.type === 'resolved') entry.waiting.delete(e.requestId)
+    if (e.type === 'waiting') {
+      if (e.value) entry.waiting.add('cli')
+      else entry.waiting.delete('cli')
+    }
+    if (e.type === 'end') {
+      entry.status = e.status
+      entry.waiting.clear()
+    }
+    state.set(e.id, entry)
+  }
+
   if (e.type === 'init' || e.type === 'approval' || e.type === 'entry') review.initialized(e.id)
   if (e.type === 'entry' && e.entry.ultra && e.entry.messageId) {
     ultraReplies.add(replyKey(e.id, e.entry.messageId))
     modeChanged = true
   }
   if (e.type === 'end') {
+    if (desk?.id === e.id) desk = undefined
     void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
     if (modeChanged)
       try {
@@ -132,7 +159,38 @@ function event(e: RunEvent) {
   }
   if (!win.isDestroyed()) win.webContents.send('event', e)
 }
-const engine = new Engine(event)
+const engine = new Engine(event, undefined, undefined, async (id, input) => {
+  const output: { project: string; title: string; status: string; snippet?: string }[] = []
+  const paths = prefs.roots.filter(
+    (r) => !input.project || basename(r).toLowerCase() === input.project.toLowerCase(),
+  )
+  const limit = 12
+  for (const path of paths) {
+    if (![...busy.values()].includes(id)) throw Error('Expired')
+    const rows = await ws.sessions(root(path), input.query)
+    root(path)
+    for (const row of rows) {
+      if (id === row.id) continue
+      const item = state.get(row.id)
+      const status = [...nativeIds.values()].includes(row.id)
+        ? 'native'
+        : item?.waiting.size
+          ? 'waiting'
+          : item?.status === 'running' && Date.now() - item.time > 180000
+            ? 'possibly stalled'
+            : item?.status || 'idle'
+      if (input.status && status !== input.status) continue
+      output.push({
+        project: basename(path),
+        title: row.title,
+        status,
+        snippet: input.query ? row.snippet?.slice(0, 220) : undefined,
+      })
+      if (output.length === limit) return output
+    }
+  }
+  return output
+})
 function editor(file: string) {
   const paths = [
     join(process.env.LOCALAPPDATA!, 'Programs', 'Microsoft VS Code', 'Code.exe'),
@@ -165,10 +223,10 @@ function launch(exe: string, args: string[], cwd: string, done?: () => void) {
   })
 }
 function theme() {
-  nativeTheme.themeSource = prefs.theme
+  nativeTheme.themeSource = prefs.theme === 'deep' ? 'dark' : prefs.theme
   const dark = nativeTheme.shouldUseDarkColors
   win?.setTitleBarOverlay({
-    color: dark ? '#18191c' : '#fafafa',
+    color: prefs.theme === 'deep' ? '#101113' : dark ? '#18191c' : '#fafafa',
     symbolColor: dark ? '#eeeef0' : '#202024',
     height: 46,
   })
@@ -178,7 +236,17 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   catalog: (cwd, effort) =>
     catalog(
       cwd ? root(cwd) : '',
-      effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) ? inspectModels : undefined,
+      effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) && !updating && !desk
+        ? async (path) => {
+            check(!updating)
+            probing++
+            try {
+              return await inspectModels(path)
+            } finally {
+              probing--
+            }
+          }
+        : undefined,
     ),
   watchFiles: async (cwd) => {
     disposeFiles?.()
@@ -197,13 +265,48 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   async browser(action, url) {
     await browser.action(action, url)
   },
-  async terminalStart(cwd, cols, rows, claude) {
+  async terminalStart(cwd, cols, rows, native) {
     root(cwd)
-    check(!quitting)
-    if (claude) {
-      const d = await detect()
-      check(!d.error && d.path, d.error)
-      return ptys.start(root(cwd), cols, rows, d.path)
+    check(!quitting && !updating)
+    if (native) {
+      const id = uuid(native.id)
+      check(!starting.has(id) && !desk, 'Session starting or desktop control reserved.')
+      starting.add(id)
+      let reserved = false
+      try {
+        await available(cwd, id)
+        check(!busy.has(cwd) && !terminals.has(cwd) && !updating && !desk, 'Project busy.')
+        terminals.add(cwd)
+        reserved = true
+        const d = await detect()
+        check(!d.error && d.path, d.error)
+        check(typeof native.resume === 'boolean')
+        if (native.resume) check(await session(cwd, id), 'Session missing. Refresh history.')
+        const args = [native.resume ? '--resume' : '--session-id', id]
+        if (model(native.model)) args.push('--model', native.model)
+        if (native.effort) {
+          check(['low', 'medium', 'high', 'xhigh', 'max'].includes(native.effort))
+          args.push('--effort', native.effort)
+        }
+        if (['plan', 'acceptEdits', 'dontAsk', 'auto'].includes(native.mode))
+          args.push('--permission-mode', native.mode)
+        else args.push('--permission-mode', 'default')
+        if (typeof native.ultracode === 'boolean')
+          args.push('--settings', JSON.stringify({ ultracode: native.ultracode }))
+        const key = ptys.start(root(cwd), cols, rows, d.path, args)
+        nativeOwners.set(key, cwd)
+        nativeIds.set(key, id)
+        prefs.selected[cwd] = id
+        try {
+          save()
+        } catch {}
+        return key
+      } catch (e) {
+        if (reserved) terminals.delete(cwd)
+        throw e
+      } finally {
+        starting.delete(id)
+      }
     }
     return ptys.start(cwd, cols, rows)
   },
@@ -214,6 +317,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     ptys.resize(uuid(id), cols, rows)
   },
   async terminalClose(id) {
+    check(!nativeOwners.has(id), 'Use /exit in Claude Code.')
     ptys.close(uuid(id))
   },
   async fullAccess(cwd, id, enable) {
@@ -266,7 +370,21 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     const metrics = app.getAppMetrics()
     return {
       processes: metrics.length,
-      cpu: metrics.reduce((a, m) => a + m.cpu.percentCPUUsage, 0),
+      cli: busy.size + terminals.size,
+      free: Math.round(freemem() / 1048576),
+      details: metrics.map((m) => ({
+        name:
+          m.pid === win.webContents.getOSProcessId()
+            ? 'Interface'
+            : m.type === 'Tab'
+              ? 'Web contents'
+              : m.type,
+        cpu: m.cpu.percentCPUUsage,
+        memory: Math.round(m.memory.workingSetSize / 1024),
+      })),
+      cpu: metrics.some((m) => m.cpu.percentCPUUsage < 0)
+        ? Number.NaN
+        : metrics.reduce((a, m) => a + m.cpu.percentCPUUsage, 0),
       memory: Math.round(metrics.reduce((a, m) => a + m.memory.workingSetSize, 0) / 1024),
     }
   },
@@ -326,6 +444,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   },
   async forget(path) {
     grant = undefined
+    if (desk?.cwd === path && !busy.has(path)) desk = undefined
     check(!busy.has(path) && !terminals.has(path), 'Close the active turn or console first.')
     prefs.roots = prefs.roots.filter((x) => x !== path)
     delete prefs.selected[path]
@@ -340,7 +459,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     save()
   },
   async settings(t, m) {
-    check(['dark', 'light', 'system'].includes(t))
+    check(['deep', 'dark', 'light', 'system'].includes(t))
     prefs.model = model(m)
     prefs.theme = t
     theme()
@@ -359,6 +478,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     return page
   },
   async rename(cwd, id, title) {
+    check(!updating, 'CLI update in progress.')
     await available(root(cwd), uuid(id))
     check(text(title, 120).trim() && !/[\r\n]/.test(title))
     check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
@@ -425,25 +545,79 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     })
     return Promise.all(d.filePaths.slice(0, 12).map(async (f) => relative(cwd, await ws.resolveFile(cwd, f))))
   },
-  async console(cwd, id) {
-    const d = await detect()
-    check(d.path && !d.error, d.error || 'Claude Code is missing.')
-    await available(root(cwd), id ? uuid(id) : '')
-    if (id) check(await session(cwd, id), 'Native session missing.')
-    check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
-    terminals.add(cwd)
-    const helper = join(
-      app.isPackaged ? process.resourcesPath : join(import.meta.dirname, '..'),
-      'native',
-      'supervisor.exe',
-    )
-    try {
-      await launch(helper, ['--console', d.path, ...(id ? ['--resume', id] : [])], cwd, () =>
-        terminals.delete(cwd),
-      )
-    } catch (err) {
-      terminals.delete(cwd)
-      throw err
+  async ping() {},
+  doctor: (cwd) => doctor(cwd ? root(cwd) : ''),
+  async stamp(cwd, id) {
+    return (await session(root(cwd), uuid(id)))?.lastModified || 0
+  },
+  async desktopStatus() {
+    return desk ? { id: desk.id, cwd: desk.cwd, running: busy.get(desk.cwd) === desk.id } : null
+  },
+  async desktop(cwd, id, enable) {
+    root(cwd)
+    uuid(id)
+    if (!enable) {
+      if (desk?.id === id && desk.cwd === cwd) {
+        check(!busy.has(cwd), 'Stop the active turn first.')
+        desk = undefined
+      }
+      return false
+    }
+    const free = () => !busy.size && !terminals.size && !starting.size && !updating && !desk
+    check(free(), 'Finish other sessions and disconnect DeskDive first.')
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Choose a trusted local deskdive.exe',
+      properties: ['openFile'],
+      filters: [{ name: 'DeskDive', extensions: ['exe'] }],
+    })
+    if (pick.canceled) return false
+    const exe = realpathSync(pick.filePaths[0])
+    check(/^[a-z]:[\\/].*[\\/]deskdive\.exe$/i.test(exe))
+    const answer = await dialog.showMessageBox(win, {
+      type: 'warning',
+      message: 'Allow DeskDive for the next turn?',
+      detail:
+        exe +
+        '\n' +
+        cwd +
+        '\nScreenshots may reach your configured model provider. Desktop actions can affect other applications. Keep local confirmation and takeover enabled.',
+      buttons: ['Cancel', 'Connect once'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (answer.response !== 1) return false
+    check(free() && !(await liveSessions(home)).length && free(), 'Another session is active.')
+    desk = { id, cwd, exe }
+    return true
+  },
+  async maintenance(action) {
+    if (action === 'notes')
+      await shell.openExternal('https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md')
+    const locked = () =>
+      !!(probing || busy.size || starting.size || terminals.size || ptys.size || desk || quitting)
+    if (action === 'update') {
+      check(!updating && !locked(), 'Close active sessions and terminals first.')
+      updating = true
+      try {
+        check(
+          !(await liveSessions(home)).length && !locked(),
+          'Another CLI session is active. Defer the update.',
+        )
+        lastUpdate = await updateNative(home)
+      } catch (e) {
+        lastUpdate = String(e)
+      } finally {
+        updating = false
+      }
+    }
+    const d = await installation(home)
+    if (action === 'check') availableVersion = await latest(d.channel)
+    return {
+      ...d,
+      latest: availableVersion,
+      available: newer(availableVersion, d.version),
+      busy: updating || locked() || !!(await liveSessions(home)).length,
+      result: lastUpdate,
     }
   },
   async image(owner, data) {
@@ -460,6 +634,10 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         ['manual', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions', 'auto'].includes(mode) &&
         typeof resume === 'boolean' &&
         (text(prompt, 200000).trim() || r.imageIds?.length),
+    )
+    check(
+      !updating && (!desk || (desk.id === id && desk.cwd === cwd && !r.manager && mode === 'manual')),
+      'Update or desktop reservation active. Use Ask mode for DeskDive.',
     )
     model(r.model)
     if (mode === 'bypassPermissions')
@@ -483,16 +661,19 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         return
       }
       check(!resume || native, 'Native transcript missing. Refresh sessions or start a new one.')
-      prefs.selected[cwd] = id
+      if (!r.background) prefs.selected[cwd] = id
       prefs.interrupted[cwd] = id
       save()
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
       review.track(cwd, id)
+      state.set(id, { time: Date.now(), status: 'running', waiting: new Set() })
       await engine.run({
         cwd,
         id,
-        mode,
+        mode: r.manager ? 'manual' : mode,
+        desktop: desk?.id === id ? desk.exe : undefined,
+        manager: r.manager === true,
         prompt,
         resume: !!native,
         model: r.model,
@@ -503,6 +684,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       })
     } catch (err) {
       if (reserved) review.cancel(id)
+      if (desk?.id === id) desk = undefined
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
         delete prefs.interrupted[cwd]

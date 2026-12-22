@@ -10,7 +10,7 @@ import type { HistoryRequest } from './history-worker.js'
 
 // SDK transcript reconstruction is CPU intensive. One worker per request lets us
 // discard superseded searches and release the entire transcript heap on exit.
-let searchWorker: Worker | undefined
+
 let reader: Worker | undefined
 let expire: NodeJS.Timeout | undefined
 let sequence = 0
@@ -54,21 +54,22 @@ function read<T>(request: HistoryRequest): Promise<T> {
   if (import.meta.url.endsWith('.ts')) {
     return import('./history-worker.js').then((module) => module.handle(request) as Promise<T>)
   }
-  if (request.action === 'history' || request.action === 'picture') return fromTranscript<T>(request)
+  if (
+    request.action === 'history' ||
+    request.action === 'picture' ||
+    (request.action === 'sessions' && request.search)
+  )
+    return fromTranscript<T>(request)
   return new Promise((accept, reject) => {
     const worker = new Worker(new URL('./history-worker.mjs', import.meta.url), {
       workerData: request,
       execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 512 },
     })
-    if (request.action === 'sessions' && request.search) {
-      void searchWorker?.terminate()
-      searchWorker = worker
-    }
+
     worker.once('message', ({ error, value }) => (error ? reject(new Error(error)) : accept(value)))
     worker.once('error', reject)
     worker.once('exit', () => {
-      if (searchWorker === worker) searchWorker = undefined
       reject(new Error('Transcript read interrupted. Refresh to retry.'))
     })
   })

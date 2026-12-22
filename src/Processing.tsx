@@ -10,7 +10,7 @@ export function Progress({ chat }: { chat: Chat }) {
     const timer = setInterval(() => tick(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [paused, start])
-  const tool = chat.turn?.tool
+
   const phase =
     chat.status === 'stopping'
       ? 'Stopping…'
@@ -20,12 +20,12 @@ export function Progress({ chat }: { chat: Chat }) {
           : 'Waiting for permission'
         : !start
           ? 'Starting Claude Code'
-          : chat.partial
-            ? 'Responding'
-            : tool
-              ? tool.name.startsWith('mcp__')
-                ? 'Using MCP'
-                : tool.name
+          : chat.turn?.tool
+            ? chat.turn.tool.name.startsWith('mcp__')
+              ? 'Using MCP'
+              : chat.turn.tool.name
+            : chat.timing?.delta != null
+              ? 'Responding'
               : 'Processing'
   return (
     <div className={'working ' + (chat.confirmedUltra ? 'ultra' : '')}>

@@ -1,9 +1,14 @@
 export interface Session {
+  snippet?: string
+  hit?: string
+
   id: string
   title: string
   time: number
 }
 export interface Entry {
+  uuid?: string
+  buffered?: boolean
   archived?: boolean
   progress?: boolean
   end?: { status: 'done' | 'failed' | 'stopped'; duration?: number }
@@ -62,6 +67,8 @@ export interface Detection {
 }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface Run {
+  manager?: boolean
+  desktop?: string
   cwd: string
   id: string
   resume: boolean
@@ -126,6 +133,7 @@ export type EventData =
       type: 'init'
       model: string
       commands: string[]
+      desktopTools?: string[]
       mcp: string[]
       skills: string[]
       permission?: string

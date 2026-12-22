@@ -299,18 +299,10 @@ function ProjectFiles({ cwd, attach, command, request, current, git, refreshGit 
           })
     })
     manualOnly(false)
-    void window.base
-      .watchFiles(cwd)
-      .then(() => {
-        if (live) refresh((n) => n + 1)
-      })
-      .catch(() => {
-        if (live) manualOnly(true)
-      })
+    refresh((n) => n + 1)
     return () => {
       live = false
       off()
-      void window.base.watchFiles(null)
     }
   }, [cwd, current])
   const [preview, show] = useState<FilePreview>()

@@ -4,6 +4,13 @@ export const covers = (path: string, root: string) => path === root || path.star
 // One in-flight read per workspace. Merge any subsequent filesystem bursts
 // before requesting another snapshot, including both sides of known renames.
 export function useWorkspaceGit(cwd: string, rev: number, watching: boolean) {
+  useEffect(() => {
+    if (!watching || !cwd) return
+    void window.base.watchFiles(cwd)
+    return () => {
+      void window.base.watchFiles(null)
+    }
+  }, [watching, cwd])
   const [git, setGit] = useState<Git>()
   useEffect(() => {
     setGit(undefined)
@@ -70,8 +77,9 @@ export function useWorkspaceGit(cwd: string, rev: number, watching: boolean) {
           void drain()
         })
       : undefined
-    void drain()
+    const timer = setTimeout(() => void drain(), watching ? 0 : 350)
     return () => {
+      clearTimeout(timer)
       closed = true
       off?.()
     }

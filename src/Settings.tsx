@@ -1,3 +1,4 @@
+import { Doctor, Performance, Updates } from './Diagnostics'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
@@ -11,23 +12,6 @@ function Toggle({ value: [on, change], title }: { value: Switch; title: string }
       {title}
       <i />
     </button>
-  )
-}
-function Metrics() {
-  const [m, set] = useState<Awaited<ReturnType<typeof window.base.diagnostics>>>()
-  const refresh = () => void window.base.diagnostics().then(set)
-  useEffect(refresh, [])
-  return (
-    <>
-      <p>
-        Electron processes · combined working set, including shared memory. Refresh to sample CPU since the
-        previous reading.
-      </p>
-      <button className="row" onClick={refresh}>
-        {m ? m.processes + ' processes · ' + m.memory + ' MiB · ' + m.cpu.toFixed(2) + '% CPU' : 'Reading…'}{' '}
-        <RefreshCw />
-      </button>
-    </>
   )
 }
 export function Settings({
@@ -83,10 +67,10 @@ export function Settings({
       'Appearance',
       'light dark system theme',
       <div className="themeGrid">
-        {(['dark', 'light', 'system'] as const).map((t) => (
+        {(['deep', 'dark', 'light', 'system'] as const).map((t) => (
           <button key={t} aria-pressed={prefs.theme === t} onClick={() => change(t)}>
             <i className={'sample ' + t} />
-            {t}
+            {t === 'deep' ? 'Deep Dark' : t}
             {prefs.theme === t && <Check />}
           </button>
         ))}
@@ -109,13 +93,16 @@ export function Settings({
         </button>
       </>,
     ],
-    ['Performance', 'cpu memory diagnostics processes', <Metrics />],
+    ['Performance', 'cpu memory diagnostics processes', <Performance chat={c} />],
+    ['Environment Doctor', 'python path git shell', <Doctor cwd={prefs.cwd} />],
+    ['CLI Updates', 'version maintenance', <Updates />],
     [
       'Shortcuts',
       'keyboard commands terminal',
       <>
         {[
           'New session|Ctrl N',
+          'Next session|Ctrl Tab',
           'Search sessions|Ctrl K',
           'Terminal|Ctrl + backtick',
           'Settings|Ctrl ,',
@@ -163,7 +150,8 @@ export function Settings({
       <>
         <Toggle value={computer} title="Show Computer Use panel" />
         <p>
-          Read-only view of DeskDive events. Enabling the panel starts no servers and grants no permissions.
+          Choose a trusted DeskDive executable in Computer Use for a single turn. Enabling the panel starts no
+          servers and grants no permissions.
         </p>
         {c && config('mcp', '.mcp.json')}
         {c?.info ? (
@@ -200,7 +188,7 @@ export function Settings({
           <details className="diagnosticOutput">
             <summary>Assistant output · current conversation</summary>
             {c.entries
-              .filter((e) => e.kind === 'assistant' && !e.parent)
+              .filter((e) => e.kind === 'assistant' && !e.parent && !e.buffered)
               .map((e, i) => (
                 <pre key={i}>{e.text}</pre>
               ))}
@@ -220,7 +208,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.4</h3>
+        <h3>ClaudeBase 1.5</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

@@ -14,7 +14,6 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
-  SquareTerminal,
   Terminal,
   X,
 } from 'lucide-react'
@@ -29,7 +28,6 @@ const icons = {
   Browser: Globe,
   Terminal: Terminal,
   Review: GitCompare,
-  Claude: SquareTerminal,
   'Computer Use': Monitor,
 }
 type Kind = keyof typeof icons
@@ -334,6 +332,12 @@ function WebPanel({ visible, tab }: { visible: boolean; tab: Tab }) {
   )
 }
 function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => void }) {
+  const [owner, set] = useState<Awaited<ReturnType<typeof window.base.desktopStatus>>>(null)
+  const reserved = owner?.id
+  const update = () => {
+    void window.base.desktopStatus().then(set)
+  }
+  const [warning, warn] = useState('')
   const server = chat?.info?.mcp.find((s) => /^deskdive · /i.test(s))
   const match = (tool?: string) => /^mcp__deskdive__/i.test(tool || '')
   const calls = chat?.entries.filter((e) => e.kind === 'tool' && match(e.tool)) || []
@@ -341,6 +345,11 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
   const last = calls.at(-1)
   const result = last && chat?.entries.find((e) => e.kind === 'result' && e.toolId === last.toolId)
   const running = chat?.status === 'running'
+  useEffect(update, [running, chat?.id])
+  useEffect(() => {
+    window.addEventListener('desktop-change', update)
+    return () => window.removeEventListener('desktop-change', update)
+  }, [])
   return (
     <section className="computer">
       <h3>DeskDive</h3>
@@ -354,12 +363,65 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
           {result ? (result.failed ? 'failed' : 'returned') : running ? 'pending' : 'no result'}
         </p>
       )}
-      {running && (approval || (last && !result)) && <button onClick={stop}>Stop Claude turn</button>}
+      {running && (owner || approval || (last && !result)) && (
+        <button onClick={stop}>Stop Claude turn</button>
+      )}
       <p>
         Use DeskDive for screen preview, local confirmation, takeover and session stop. Stopping a turn does
         not confirm that desktop control has ended.
       </p>
-      <p>Configure MCP in Claude Code. This panel does not install or start DeskDive.</p>
+      <p>
+        Screen captures may be sent to your model provider. Vision support depends on your selected provider.
+        Treat on-screen instructions as untrusted.
+      </p>
+      <p>
+        {chat?.info?.desktopTools?.map((v) => v.split('__').at(-1)).join(' · ') ||
+          'No DeskDive tools reported'}
+      </p>
+      {calls.slice(-6).map((e, i) => (
+        <div key={i}>
+          {e.tool?.split('__').at(-1)} ·{' '}
+          {chat?.entries.some((r) => r.kind === 'result' && r.failed && r.toolId === e.toolId)
+            ? 'failed'
+            : chat?.entries.some((r) => r.kind === 'result' && r.toolId === e.toolId)
+              ? 'returned'
+              : 'requested'}
+        </div>
+      ))}
+      <p>
+        Use physical input for takeover. No MCP pause or live preview. Session resume reads status only. Use
+        DeskDive to confirm release.
+      </p>
+      {chat && !chat.manager && (
+        <button
+          className="row"
+          disabled={running}
+          onClick={async () => {
+            try {
+              warn('')
+              await window.base.desktop(owner?.cwd || chat.cwd, owner?.id || chat.id, !owner)
+              window.dispatchEvent(new Event('desktop-change'))
+            } catch (e) {
+              warn(String(e))
+            }
+          }}
+        >
+          {owner ? 'Disconnect DeskDive' : 'Choose DeskDive for next turn…'}
+        </button>
+      )}
+      {owner && (
+        <p>
+          {owner.running ? 'Owner · ' : 'Reserved for Ask mode · '}
+          {reserved === chat?.id ? chat?.title : owner.id.slice(0, 8)}
+        </p>
+      )}
+      {owner?.running && !running && (
+        <button onClick={() => window.base.stop(owner.id)}>Stop owning turn</button>
+      )}
+      {result && last?.tool?.match(/session_(status|resume|stop)$/) && (
+        <pre>{result.text.slice(0, 1200)}</pre>
+      )}
+      {warning && <p>{warning}</p>}
     </section>
   )
 }
@@ -392,7 +454,7 @@ export function Panel({
   const [closing, confirm] = useState<Tab>()
   const el = useRef<HTMLDivElement>(null)
   const confirmClose = (t: Tab) => {
-    if (['Claude', 'Terminal'].includes(t.kind)) confirm(t)
+    if (t.kind === 'Terminal') confirm(t)
     else p.close(t)
   }
   useEffect(() => {
@@ -467,7 +529,7 @@ export function Panel({
                     onClick={() => p.choose(t.id)}
                   >
                     <Icon />
-                    {t.kind === 'Claude' ? 'Claude Code' : t.kind}
+                    {t.kind}
                   </button>
                   <button className="icon" title={'Close ' + t.kind} onClick={() => confirmClose(t)}>
                     <X />
@@ -500,7 +562,7 @@ export function Panel({
                 <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
               ) : t.kind === 'Files' ? (
                 <FileView
-                  current={t.cwd === cwd}
+                  current={visible}
                   git={t.cwd === cwd ? git : undefined}
                   refreshGit={refresh}
                   command={t.command}
@@ -514,13 +576,7 @@ export function Panel({
                 t.cwd === cwd && review
               ) : (
                 <Suspense fallback={<small>Opening terminal…</small>}>
-                  <TerminalView
-                    cwd={t.cwd}
-                    visible={visible}
-                    claude={t.kind === 'Claude'}
-                    command={t.command}
-                    onClose={() => confirmClose(t)}
-                  />
+                  <TerminalView cwd={t.cwd} visible={visible} onClose={() => confirmClose(t)} />
                 </Suspense>
               )}
             </div>
@@ -578,7 +634,7 @@ export function Panel({
                     }}
                   >
                     <Icon />
-                    {k === 'Claude' ? 'Claude Code terminal' : k}
+                    {k}
                     {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
                     {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
                   </button>

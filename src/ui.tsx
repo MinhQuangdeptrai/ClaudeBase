@@ -1,3 +1,9 @@
+import { lazy, Suspense } from 'react'
+import type { NativeLaunch } from './api'
+import { measurements, usePressure } from './performance'
+import { Tabs, Manager, Projects, meta, editMeta, audit, type Tab, type Item } from './Sessions'
+import { Chips, Navigator } from './Navigator'
+const NativeView = lazy(async () => ({ default: (await import('./TerminalView')).TerminalView }))
 import { ReplySelection } from './ReplySelection'
 import { useEffect, useLayoutEffect, useState, useReducer, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -54,6 +60,7 @@ import './style.css'
 import './photos.css'
 import './panels.css'
 import './compact.css'
+import './upgrade.css'
 import { Progress, Tokens } from './Processing'
 import { Panel, PanelButtons, usePanels } from './Panel'
 import { Models, shortModel as abbreviate, Efforts, CommandList } from './Controls'
@@ -64,6 +71,7 @@ const api = window.base
 const emptyRoots: string[] = []
 const cache = new Map<string, Chat>()
 const open = new Map<string, Chat>()
+const selections = new Map<string, Partial<Chat>>()
 const modeNames = {
   manual: 'Ask before edits',
   plan: 'Plan mode',
@@ -96,29 +104,8 @@ function Hero() {
     </div>
   )
 }
-function Stream({ chat, follow }: { chat: Chat; follow: { current: boolean } }) {
-  const el = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    let frame = 0
-    const write = () => {
-      frame = 0
-      if (!el.current) return
-      el.current.textContent = chat.partial
-      const view = el.current.closest('.messages')
-      if (view && follow.current) view.scrollTop = view.scrollHeight
-    }
-    write()
-    chat.streamChanged = () => {
-      if (!frame) frame = requestAnimationFrame(write)
-    }
-    return () => {
-      chat.streamChanged = undefined
-      cancelAnimationFrame(frame)
-    }
-  }, [chat, follow])
-  return <div className="partial" ref={el} />
-}
 function App() {
+  const [rev, refresh] = useReducer((x) => x + 1, 0)
   const [p, setP] = useState<Prefs>()
   const [info, setInfo] = useState<Awaited<ReturnType<typeof api.info>>>()
   const [recent, setRecent] = useState<string[]>([])
@@ -138,7 +125,42 @@ function App() {
     if (view !== 'Image preview') previewImage(undefined)
   }, [view])
   const [err, error] = useState('')
-  const [consoles, setConsoles] = useState<string[]>([])
+
+  const [tabs, setTabs] = useState<Tab[]>(() => JSON.parse(localStorage.getItem('tabs') || '[]'))
+  const [native, setNative] = useState<{ chat: Chat; launch: NativeLaunch; command?: string }[]>([])
+  const consoles = native.map((n) => n.chat.cwd)
+  const [owner, trackOwner] = useState<Awaited<ReturnType<typeof api.desktopStatus>>>(null)
+  useEffect(() => {
+    const update = () => void api.desktopStatus().then(trackOwner)
+    window.addEventListener('desktop-change', update)
+    return () => window.removeEventListener('desktop-change', update)
+  }, [])
+  const [dashboard, manage] = useState(true)
+  const [jump, target] = useState<{ id: string; hit: string }>()
+  const { low, upgrade } = usePressure()
+  const focusTime = useRef(0)
+  const pendingGo = useRef(0)
+  const [returning, requestChat] = useState('')
+  function recordTabs(list: Tab[]) {
+    const safe = list
+      .filter((t) => t.saved || cache.get(t.id)?.saved || t.manager)
+      .map(({ id, cwd, manager }) => ({
+        id,
+        cwd,
+        manager,
+        saved: cache.get(id)?.saved ?? true,
+        title: manager ? 'Manager Clawd' : 'Session',
+      }))
+    localStorage.setItem('tabs', JSON.stringify(safe.slice(-50)))
+  }
+  useEffect(() => {
+    if (p) recordTabs(tabs.filter((t) => p.roots.includes(t.cwd)))
+  }, [tabs, p, rev])
+  useEffect(() => {
+    const update = () => void api.info().then(setInfo)
+    window.addEventListener('version', update)
+    return () => window.removeEventListener('version', update)
+  }, [])
   const [sidebar, side] = useState(true)
   const [animate, setAnimate] = useState(() => localStorage.getItem('clawd.still') !== 'true')
   const [visible, setVisible] = useState(!document.hidden)
@@ -167,7 +189,7 @@ function App() {
   const [mode, setMode] = useState<Run['mode']>('manual')
   const [highlight, highlightRow] = useState(0)
   const [dismissed, dismiss] = useState(false)
-  const [rev, refresh] = useReducer((x) => x + 1, 0)
+
   const [, paint] = useReducer((x) => x + 1, 0)
 
   const area = useRef<HTMLTextAreaElement>(null),
@@ -180,7 +202,7 @@ function App() {
   const git = useWorkspaceGit(
     cwd,
     rev,
-    panels.visibleTabs.some((t) => t.kind === 'Files'),
+    panels.visibleTabs.some((t) => t.kind === 'Files' || t.kind === 'Review'),
   )
   const [external, setExternal] = useState(() => localStorage.getItem('links.external') === 'true')
   const web = (url: string) => (external ? void api.external(url) : panels.open('Browser', url))
@@ -198,7 +220,7 @@ function App() {
         visit({ url: u.href, name: s.title || u.host })
     })
   }, [c])
-  const availableModel = p?.model || data.model || c?.info?.model || 'CLI default'
+  const availableModel = (c?.model ?? p?.model) || data.model || c?.info?.model || 'CLI default'
   const capabilities = data.models.find((m) => m.id === availableModel)
   const selectedEffort =
     !capabilities?.locked && c?.effort && capabilities?.effort?.includes(c.effort) ? c.effort : undefined
@@ -212,7 +234,7 @@ function App() {
     dismiss(true)
     if (isTerminal) {
       if (c && /^\/[\w:-]*$/.test(c.draft)) c.draft = ''
-      panels.open('Claude', name)
+      terminal(name)
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
   const checkEffort = view === 'Effort'
@@ -283,31 +305,304 @@ function App() {
   const busy = running.find((x) => x.cwd === cwd)
   const current = useRef(cwd)
   current.current = cwd
+
+  const isNative = !!c && native.some((n) => n.chat === c)
+  const visibleTabs = tabs.filter((t) => p?.roots.includes(t.cwd))
+  function prune() {
+    let bytes = 0
+    const size = (x: Chat) => x.entries.reduce((n, e) => n + e.text.length * 2 + 260, 0)
+    for (const x of cache.values()) bytes += size(x)
+    for (const [key, x] of cache) {
+      if (cache.size <= 12 && bytes < 32 * 1048576) break
+      if (
+        x === elected() ||
+        x.loading ||
+        active(x) ||
+        x.queued ||
+        x.pendingNative != null ||
+        x.draft ||
+        x.files.length ||
+        x.photos.length ||
+        x.quote ||
+        x.staging ||
+        native.some((n) => n.chat === x)
+      )
+        continue
+      if (open.get(x.cwd) === x) open.delete(x.cwd)
+      const { model, mode, effort, ultracode, thinking, panel, wide, scroll } = x
+      selections.set(x.id, { model, mode, effort, ultracode, thinking, panel, wide, scroll })
+      if (selections.size > 100) selections.delete(selections.keys().next().value!)
+      bytes -= size(x)
+      releasePictures(x.entries)
+      cache.delete(key)
+    }
+    measurements.cache = cache.size
+    measurements.bytes = bytes
+  }
+  async function go(t: Tab | Item, create = false) {
+    const ticket = ++pendingGo.current
+    if (!p?.roots.includes(t.cwd)) return
+    if (cwd !== t.cwd) {
+      const prefs = await api.project(t.cwd)
+      if (ticket !== pendingGo.current) return
+      setP(prefs)
+      setList([])
+      query('')
+    }
+    if (!t.id && !create) {
+      const old = open.get(t.cwd)
+      if (old) {
+        select(old)
+        return
+      }
+      const id = p.selected[t.cwd]
+      if (id) {
+        switchTo({ id, title: 'Session', time: 0 }, t.cwd)
+        return
+      }
+    }
+    const id = t.id
+    if ('hit' in t && t.hit) target({ id, hit: t.hit })
+    const cached = cache.get(id)
+    if (cached && cached.cwd === t.cwd) {
+      select(cached)
+      return
+    }
+    if (!id) {
+      select(chat(t.cwd))
+      return
+    }
+    const x = chat(t.cwd, { id, title: t.title, time: 'time' in t ? t.time : 0 })
+    x.manager = id === localStorage.getItem('manager.id')
+    if ('saved' in t && !t.saved) x.saved = false
+    select(x)
+    if (x.saved) void read(x)
+  }
+  function create(cwd: string) {
+    void go({ id: '', cwd, title: 'New session', saved: false }, true)
+  }
+  function home() {
+    const previous = localStorage.getItem('manager.id')
+    const root = localStorage.getItem('manager.root')
+    manage(true)
+    if (previous && root && p?.roots.includes(root)) {
+      void go({
+        id: previous,
+        cwd: root,
+        title: 'Manager Clawd',
+        manager: true,
+        saved: localStorage.getItem('manager.saved') === previous,
+      })
+      return
+    }
+    const x = chat(cwd)
+    x.title = 'Manager Clawd'
+    x.manager = true
+    localStorage.setItem('manager.id', x.id)
+    localStorage.setItem('manager.root', cwd)
+    select(x)
+  }
+  function closeTab(t: Tab) {
+    const rest = visibleTabs.filter((x) => x.id !== t.id)
+    setTabs(rest)
+    if (c?.id === t.id) {
+      if (rest.length) void go(rest.at(-1)!)
+      else start()
+    }
+  }
+  async function dispatch(item: Item, text: string) {
+    if (!p?.roots.includes(item.cwd) || item.id === localStorage.getItem('manager.id')) return
+    let x = cache.get(item.id)
+    if (x && active(x)) {
+      if (x.queued || x.manager || x.pendingNative != null) return
+      x.queued = text
+      audit(x.id, 'queued')
+      paint()
+      return
+    }
+    if (!x) {
+      x = chat(item.cwd, item)
+      cache.set(x.id, x)
+      await read(x)
+      if (!cache.has(x.id)) return
+    }
+    if (x.cwd !== item.cwd || x.manager || active(x) || x.loading) return
+    await deliver(x, text)
+  }
+  async function deliver(x: Chat, text: string) {
+    if (!x.saved || x.manager || active(x)) return
+    x.status = 'running'
+    x.lastEvent = Date.now()
+    x.timing = { start: performance.now() }
+    x.info = undefined
+    x.review = undefined
+    const input = { kind: 'user' as const, text, at: Date.now() }
+    x.entries.push(input)
+    audit(x.id, 'send')
+    paint()
+    try {
+      await api.run({
+        id: x.id,
+        cwd: x.cwd,
+        prompt: text,
+        mode: 'manual',
+        background: true,
+        resume: true,
+        model: x.model || '',
+        effort: x.effort,
+        ultracode: x.ultracode,
+      })
+    } catch (e) {
+      x.entries = x.entries.filter((v) => v !== input)
+      x.status = 'failed'
+      error(clean(e))
+      audit(x.id, 'send failed')
+      paint()
+    }
+  }
+  function terminal(command?: unknown) {
+    if (!c || c.manager || isNative) return
+    if (scroll.current) c.scroll = follow.current ? undefined : scroll.current.scrollTop
+    setView('')
+    if (c.loading || busy) {
+      c.pendingNative = typeof command === 'string' ? command : ''
+      paint()
+      return
+    }
+    if (consoles.includes(cwd)) {
+      error('Return the other native session to Chat first.')
+      return
+    }
+    const launch: NativeLaunch = {
+      id: c.id,
+      resume: c.saved,
+      model: c.model ?? p?.model ?? '',
+      mode: mode === 'bypassPermissions' ? 'manual' : mode,
+      effort: selectedEffort,
+      ultracode: c.ultracode,
+    }
+    setMode(launch.mode)
+    void api.fullAccess(cwd, c.id, false)
+    setNative((l) =>
+      l.some((n) => n.chat.cwd === cwd)
+        ? l
+        : [...l, { chat: c, launch, command: typeof command === 'string' ? command : undefined }],
+    )
+  }
+  async function exited(x: Chat, code: number, reason?: string) {
+    requestChat('')
+    if (code !== 0)
+      error(reason ? clean(reason) : 'Native CLI exited · ' + code + '. Check the session before continuing.')
+    try {
+      const stamp = await api.stamp(x.cwd, x.id)
+      if (stamp) {
+        const last = x.entries.findLast((e) => e.kind === 'assistant' && !e.parent)
+        const previous = x.confirmedUltra
+        x.saved = true
+        x.stamp = stamp
+        x.info = undefined
+        x.windowUsage = undefined
+        x.review = undefined
+        x.status = 'idle'
+        await read(x)
+        if (
+          last?.messageId &&
+          last.messageId === x.entries.findLast((e) => e.kind === 'assistant' && !e.parent)?.messageId
+        )
+          x.confirmedUltra = previous
+      }
+    } catch (e) {
+      error(clean(e))
+    } finally {
+      setNative((l) => l.filter((n) => n.chat !== x))
+      refresh()
+    }
+  }
+  useEffect(() => {
+    if (c && c.pendingNative != null && !busy && !c.loading && !isNative) {
+      const cmd = c.pendingNative
+      c.pendingNative = undefined
+      terminal(cmd)
+    }
+  }, [c, busy, c?.loading, isNative, c?.pendingNative])
+  useLayoutEffect(() => {
+    if (!p) return
+    if (!measurements.startup) measurements.startup = Math.round(performance.now())
+    if (!c || isNative || c.loading) return
+    if (focusTime.current) {
+      measurements.switchMs = +(performance.now() - focusTime.current).toFixed(1)
+      focusTime.current = 0
+    }
+    if (scroll.current && c.scroll != null && !follow.current) scroll.current.scrollTop = c.scroll
+  }, [c, c?.loading, p, isNative])
+  useEffect(() => {
+    if (!c || jump?.id !== c.id || c.loading || active(c) || isNative) return
+    const node = Array.from(scroll.current?.querySelectorAll<HTMLElement>('.turnGroup') || []).find((n) =>
+      n.dataset.ids?.split(' ').includes(jump.hit),
+    )
+    if (!node && c.more) {
+      void read(c, true)
+      return
+    }
+    if (node) {
+      follow.current = false
+      node.querySelector<HTMLButtonElement>('.trace[aria-expanded=false]')?.click()
+      node.scrollIntoView({ block: 'center' })
+      node.animate([{ background: 'var(--over)' }, { background: 'transparent' }], 1200)
+    }
+    target(undefined)
+  }, [jump, c, c?.entries, c?.loading, isNative])
+
   function select(x: Chat) {
-    setMode('manual')
+    focusTime.current = performance.now()
+    if (c && c !== x) {
+      c.panel = panels.active?.id || ''
+      c.wide = panels.wide
+    }
+    if (x.panel !== undefined) {
+      const tab = panels.tabs.find(
+        (t) => t.id === x.panel && !t.parked && (t.cwd === x.cwd || t.kind === 'Browser'),
+      )
+      panels.choose(tab?.id || '')
+      panels.max(!!tab && !!x.wide)
+    }
+    if (c && c !== x && scroll.current) c.scroll = follow.current ? undefined : scroll.current.scrollTop
+    if (x.id === localStorage.getItem('manager.id')) x.manager = true
+    const prefs = selections.get(x.id)
+    if (!cache.has(x.id) && prefs) Object.assign(x, prefs)
+    x.model ??= p?.model
+    setMode(x.mode || 'manual')
+    setTabs((old) =>
+      old.some((t) => t.id === x.id)
+        ? old
+        : [
+            ...old,
+            {
+              id: x.id,
+              title: x.saved ? x.title : 'New session',
+              cwd: x.cwd,
+              saved: x.saved,
+              manager: x.manager,
+            },
+          ],
+    )
+    cache.delete(x.id)
+    if (x.saved && !active(x) && !x.loading && !native.some((n) => n.chat === x) && x.entries.length) {
+      void api.stamp(x.cwd, x.id).then((stamp) => {
+        if (!active(x) && !x.loading && cache.get(x.id) === x && stamp && x.stamp && stamp !== x.stamp)
+          void read(x)
+        if (stamp) x.stamp = stamp
+      })
+    }
     dismiss(false)
     highlightRow(0)
     void api.fullAccess(x.cwd, x.id, false)
     cache.set(x.id, x)
     open.set(x.cwd, x)
-    follow.current = true
+    follow.current = x.scroll == null
     setView('')
     paint()
     void api.select(x.cwd, x.saved || x.entries.length ? x.id : '')
-    for (const [key, t] of cache)
-      if (
-        cache.size > 10 &&
-        !active(t) &&
-        !t.draft &&
-        !t.files.length &&
-        !t.quote &&
-        !t.photos.length &&
-        !t.staging &&
-        open.get(t.cwd) !== t
-      ) {
-        releasePictures(t.entries)
-        cache.delete(key)
-      }
     setTimeout(() => area.current?.focus(), 30)
   }
   function start() {
@@ -331,16 +626,16 @@ function App() {
       if (!more)
         x.confirmedUltra = h.entries.findLast((row) => row.kind === 'assistant' && !row.parent)?.ultra
       x.entries = more ? [...h.entries, ...x.entries] : h.entries
+      if (!more) x.stamp = await api.stamp(x.cwd, x.id)
       x.more = h.more
       x.offset = h.next
-      if (more && el)
+      if (more && el && elected() === x)
         requestAnimationFrame(() => {
-          if (scroll.current === el) el.scrollTop += el.scrollHeight - prev
+          if (scroll.current === el && elected() === x) el.scrollTop += el.scrollHeight - prev
         })
     } catch (e) {
       error(clean(e))
-      cache.delete(x.id)
-      if (open.get(x.cwd) === x) select(chat(x.cwd))
+      if (more) x.more = false
     } finally {
       x.loading = false
       paint()
@@ -358,6 +653,8 @@ function App() {
   }
   function load(prefs: Prefs) {
     const path = prefs.cwd
+    setTabs((t) => t.filter((item) => prefs.roots.includes(item.cwd)))
+    window.dispatchEvent(new Event('desktop-change'))
     setP(prefs)
     setView('')
     query('')
@@ -369,7 +666,8 @@ function App() {
       return
     }
     const id = prefs.selected[path]
-    if (!open.has(path)) {
+    if (open.has(path)) select(open.get(path)!)
+    else {
       if (id) switchTo({ id, title: 'Session', time: 0 }, path)
       else select(chat(path))
     }
@@ -452,7 +750,16 @@ function App() {
     if (photos.length) x.sent = { photos, draft: before, files, quote }
     x.quote = undefined
     x.photos = []
-    if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
+    x.timing = { start: performance.now() }
+    x.lastEvent = Date.now()
+    x.plain = []
+    x.model ??= p!.model
+    if (x.manager) {
+      manage(false)
+      audit(x.id, 'home prompt')
+    }
+    if (!x.manager && !x.entries.length && !x.saved)
+      x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
     x.status = 'running'
     visit(undefined)
     x.review = undefined
@@ -477,13 +784,15 @@ function App() {
         resume: x.saved,
         prompt,
         imageIds: photos.map((f) => f.id),
-        model: p!.model,
+        model: x.model,
+        manager: x.manager,
         effort: selectedEffort,
         thinking: capabilities?.adaptive ? x.thinking : undefined,
         ultracode: x.ultracode,
         mode,
       })
     } catch (e) {
+      window.dispatchEvent(new Event('desktop-change'))
       x.entries.pop()
       x.sent = undefined
       x.photos = photos
@@ -503,6 +812,7 @@ function App() {
     }
   }
   async function settings(theme: Theme, model: string) {
+    if (c) c.model = model
     await api.settings(theme, model)
     setP({ ...p!, theme, model })
     setView('')
@@ -518,15 +828,33 @@ function App() {
     const off = api.onEvent((e) => {
       const x = cache.get(e.id)
       if (!x) return
-      const firstDelta = e.type === 'delta' && !x.partial
       receive(x, e)
-      if (e.type === 'delta') {
-        if (firstDelta) paint()
-        x.streamChanged?.()
-        return
-      }
-      if (e.type === 'entry' && e.entry.kind === 'assistant' && !e.entry.parent) x.streamChanged?.()
+      if (e.type === 'delta') return
+      if (x.manager && e.type === 'approval') audit(x.id, 'search permission requested')
+      if (x.manager && e.type === 'entry' && e.entry.tool === 'mcp__sessions__find')
+        audit(x.id, 'lookup requested')
+      if (e.type === 'init' && x.manager) localStorage.setItem('manager.saved', x.id)
       if (e.type === 'end') {
+        window.dispatchEvent(new Event('desktop-change'))
+        x.stamp = undefined
+        if (x.saved)
+          void api
+            .stamp(x.cwd, x.id)
+            .then((stamp) => {
+              if (stamp && !active(x)) x.stamp = stamp
+            })
+            .catch(() => {})
+        const queued = x.queued
+        x.queued = undefined
+        editMeta(x.id, { state: e.status, time: Date.now() })
+        if (queued) {
+          if (e.status === 'done') void deliver(x, queued)
+          else {
+            audit(x.id, 'queue cancelled')
+            error('Follow-up cancelled because the preceding turn did not complete.')
+          }
+        }
+
         if (x.sent) {
           if (e.status === 'done') x.sent.photos.forEach((f) => void api.removeImage(x.id, f.id))
           else {
@@ -572,11 +900,19 @@ function App() {
             if (!valid) return
             for (const s of rows) {
               const x = cache.get(s.id)
-              if (x) {
+              if (x && x.cwd === cwd) {
                 x.saved = true
-                x.title = s.title
+                if (!x.manager) x.title = s.title
+                x.stamp ??= s.time
               }
             }
+            setTabs((t) =>
+              t.map((tab) => {
+                if (tab.cwd !== cwd || tab.manager) return tab
+                const item = rows.find((r) => r.id === tab.id)
+                return item ? { ...tab, title: item.title, saved: true } : tab
+              }),
+            )
             setList(rows)
           })
           .catch((e) => {
@@ -595,7 +931,14 @@ function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || (e.target as HTMLElement)?.closest?.('.toolbody')) return
+      if (e.defaultPrevented) return
+      if (e.ctrlKey && e.key === 'Tab' && visibleTabs.length) {
+        e.preventDefault()
+        const i = visibleTabs.findIndex((t) => t.id === c?.id)
+        void go(visibleTabs[(i + (e.shiftKey ? -1 : 1) + visibleTabs.length) % visibleTabs.length])
+        return
+      }
+      if ((e.target as HTMLElement)?.closest?.('.toolbody')) return
       if (e.key === 'Escape' && panels.menu) {
         panels.setMenu(false)
         return
@@ -630,10 +973,26 @@ function App() {
       area.current.style.height = Math.min(136, area.current.scrollHeight) + 'px'
     }
   }, [c, typed, c?.status, panels.active, panels.width, sidebar])
+  useEffect(() => {
+    prune()
+  }, [c, c?.entries, c?.entries.length, rev])
+  useEffect(() => {
+    if (!c?.saved || active(c) || isNative) return
+    const check = async () => {
+      if (document.hidden || !c.saved || active(c) || c.loading) return
+      const stamp = await api.stamp(c.cwd, c.id).catch(() => 0)
+      if (c === elected() && !active(c) && !c.loading && stamp && c.stamp && stamp !== c.stamp) void read(c)
+    }
+    window.addEventListener('focus', check)
+    return () => window.removeEventListener('focus', check)
+  }, [c, c?.status, isNative])
+  useEffect(() => {
+    if (owner?.id === c?.id && owner?.running !== !!busy) window.dispatchEvent(new Event('desktop-change'))
+  }, [busy, owner?.id])
   if (!p) return null
   const fresh = c && !c.entries.length && !c.loading && !active(c)
 
-  const items = list.slice(0, limit)
+  const items = list.slice()
   if (!q)
     for (const x of cache.values())
       if (
@@ -643,22 +1002,10 @@ function App() {
         (x.entries.length || active(x) || x.draft || x.photos.length || x.files.length || x.quote)
       )
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
-  const sessionName = c?.title || 'New session'
+  const sessionName = c?.manager ? 'Manager Clawd' : c?.title || 'New session'
   const toggle = (v: string) => {
     if (v === 'Effort') setChecking(!data.initialized)
     setView(view === v ? '' : v)
-  }
-  const terminal = async () => {
-    if (consoles.includes(cwd)) return
-    setView('')
-    setConsoles((l) => [...l, cwd])
-    try {
-      await api.console(cwd, c?.saved ? c.id : '')
-      if (c?.saved && !active(c)) void read(c)
-    } finally {
-      setConsoles((l) => l.filter((k) => k !== cwd))
-      refresh()
-    }
   }
   const projects = (
     <>
@@ -782,13 +1129,20 @@ function App() {
             ))}
           </div>
         )}
+        <Chips chat={c} paint={paint} />
         <textarea
           ref={area}
           autoFocus
           aria-label="Prompt"
           rows={1}
           value={c.draft}
-          placeholder={fresh ? 'Ask Claude to build, fix, or explore…' : 'Message Claude Code…'}
+          placeholder={
+            c.manager
+              ? 'Ask Manager Clawd…'
+              : fresh
+                ? 'Ask Claude to build, fix, or explore…'
+                : 'Message Claude Code…'
+          }
           onChange={(e) => {
             c.draft = e.target.value
             dismiss(false)
@@ -898,7 +1252,7 @@ function App() {
           data-trigger
           title="Permission mode"
           aria-expanded={view === 'Permissions'}
-          disabled={active(c)}
+          disabled={active(c) || c.manager}
           onClick={() => toggle('Permissions')}
         >
           <ShieldCheck />
@@ -930,7 +1284,9 @@ function App() {
           role="group"
           aria-label={view}
         >
-          {view === 'Model' && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
+          {view === 'Model' && (
+            <Models data={data} model={c.model ?? p.model} pick={(id) => settings(p.theme, id)} />
+          )}
           {view === 'Permissions' && (
             <>
               <p>Applies to your next turn. Existing rules and hooks still apply.</p>
@@ -940,6 +1296,7 @@ function App() {
                   className="option"
                   onClick={async () => {
                     const enabled = c && (await api.fullAccess(cwd, c.id, k === 'bypassPermissions'))
+                    c.mode = k === 'bypassPermissions' ? 'manual' : (k as Run['mode'])
                     setMode(k === 'bypassPermissions' && !enabled ? 'manual' : (k as Run['mode']))
                     setView('')
                   }}
@@ -989,9 +1346,11 @@ function App() {
     </>
   )
   return (
-    <Motion.Provider value={animate && visible && view !== 'Settings' && !(panels.wide && panels.active)}>
+    <Motion.Provider
+      value={animate && !low && visible && view !== 'Settings' && !(panels.wide && panels.active)}
+    >
       <div
-        className={'app ' + p.theme}
+        className={'app ' + p.theme + (low ? ' economical' : '')}
         onPaste={(e) => {
           if (!c || view || !e.clipboardData.files.length) return
           e.preventDefault()
@@ -1011,6 +1370,7 @@ function App() {
         onDrop={(e) => {
           e.preventDefault()
           setDrag(false)
+          if (!e.dataTransfer.files.length) return
           if (c && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
           else error('Open an idle conversation to add images.')
         }}
@@ -1054,71 +1414,47 @@ function App() {
                 {!q && <kbd>Ctrl K</kbd>}
               </label>
             )}
+            {cwd && (
+              <button className={'row managerButton ' + (c?.manager ? 'selected' : '')} onClick={home}>
+                <Layers />
+                Manager Clawd
+              </button>
+            )}
             <div className="caption">
               Projects
-              <button className="icon" title="Open project" onClick={() => project()}>
-                <FolderPlus />
-              </button>
-            </div>
-            <div className="roots">
-              {p.roots.map((path) => (
-                <button
-                  key={path}
-                  className={'row ' + (path === cwd ? 'selected' : '')}
-                  title={path}
-                  onClick={() => (path === cwd ? toggle('Projects') : project(path))}
-                >
-                  <FolderOpen />
-                  <span className="truncate">{basename(path)}</span>
-                  {running.some((x) => x.cwd === path) ? (
-                    <i className="dot" />
-                  ) : (
-                    path === cwd && <ChevronDown />
-                  )}
-                </button>
-              ))}
-              {!cwd && <small>Open a folder to access its Claude Code sessions.</small>}
-            </div>
-            <div className="caption">
-              Sessions
               {cwd && (
                 <button
-                  title="Refresh sessions"
                   className="icon"
+                  title="Refresh sessions"
                   onClick={() => {
-                    if (c?.saved && !active(c)) void read(c)
+                    if (c?.saved && !active(c) && !isNative) void read(c)
                     refresh()
                   }}
                 >
                   <RefreshCw className={searching ? 'spin' : ''} />
                 </button>
               )}
+              <button className="icon" title="Open project" onClick={() => project()}>
+                <FolderPlus />
+              </button>
             </div>
-            <nav>
-              {!items.length && !searching && <small>{q ? 'No matching sessions' : 'No sessions yet'}</small>}
-              {items.map((s) => {
-                const x = cache.get(s.id)
-                return (
-                  <button
-                    key={s.id}
-                    className={'row session ' + (s.id === c?.id ? 'selected' : '')}
-                    title={s.title}
-                    onClick={() => switchTo(s)}
-                  >
-                    {x && active(x) ? (
-                      <i className={'dot ' + (x.approvals.length ? 'ask' : '')} />
-                    ) : (
-                      <MessageSquare />
-                    )}
-                    <span className="truncate">{s.title}</span>
-                    <small>
-                      {x?.approvals.length ? 'Ask' : x?.status === 'failed' ? 'Error' : age(s.time)}
-                    </small>
-                  </button>
-                )
-              })}
-              {limit < list.length && <button onClick={() => setLimit(limit + 60)}>Show more</button>}
-            </nav>
+
+            <Projects
+              roots={p.roots}
+              cwd={cwd}
+              cache={cache}
+              current={c}
+              go={go}
+              create={create}
+              rev={rev}
+              low={low}
+              items={items}
+              limit={limit}
+              more={limit < list.length ? () => setLimit(limit + 60) : undefined}
+              loading={searching}
+              paint={paint}
+            />
+
             <footer>
               <button className="row" onClick={() => toggle('Settings')}>
                 <Settings2 />
@@ -1126,7 +1462,11 @@ function App() {
               </button>
               <button className="row connected" onClick={() => toggle('Claude Code')}>
                 <i className={'dot ' + (!info?.version ? 'ask' : '')} />
-                Claude Code<small>{info?.version || 'Check'}</small>
+                Claude Code
+                <small>
+                  {info?.version || 'Check'}
+                  {upgrade ? ' ↑' : ''}
+                </small>
               </button>
             </footer>
           </aside>
@@ -1158,21 +1498,85 @@ function App() {
             <div className="spacer" />
             {cwd && (
               <>
-                <button
-                  disabled={!!busy || consoles.includes(cwd)}
-                  title="Open native Claude Code"
-                  className="icon"
-                  onClick={terminal}
-                >
-                  <SquareTerminal />
-                </button>
                 <PanelButtons panels={panels} count={git?.changes.length || 0} refresh={refresh} />
               </>
             )}
           </header>
           <div className="body">
             <div className={'conversation ' + (!cwd ? 'welcome' : '')}>
-              {!cwd ? (
+              {c && (
+                <>
+                  <Tabs
+                    current={c}
+                    cache={cache}
+                    paint={paint}
+                    tabs={visibleTabs}
+                    change={setTabs}
+                    go={go}
+                    close={closeTab}
+                    create={start}
+                  />
+                  <div className="viewChoice">
+                    <button
+                      aria-pressed={!isNative}
+                      onClick={() => {
+                        if (isNative) requestChat(c.id)
+                        else if (c.pendingNative != null) {
+                          c.pendingNative = undefined
+                          paint()
+                        }
+                      }}
+                    >
+                      Chat
+                    </button>
+                    {!c.manager ? (
+                      <button aria-pressed={isNative} title="Open native Claude Code" onClick={terminal}>
+                        Native CLI
+                      </button>
+                    ) : (
+                      <button aria-pressed={dashboard} onClick={() => manage(!dashboard)}>
+                        Sessions
+                      </button>
+                    )}
+                    {c.pendingNative != null && <small>Waiting for turn · Chat cancels handoff</small>}
+                    {returning === c.id && <small>Use /exit in Claude Code to release this session.</small>}
+                  </div>
+                  {c.manager && dashboard && (
+                    <Manager
+                      roots={p.roots}
+                      cwd={cwd}
+                      cache={cache}
+                      current={c}
+                      go={go}
+                      create={create}
+                      rev={rev}
+                      low={low}
+                      paint={paint}
+                      dispatch={dispatch}
+                      native={native.map((n) => n.chat.id)}
+                      attach={(s) => draft(c.draft + '\n' + s + '\n')}
+                    />
+                  )}
+                </>
+              )}
+              {native.map((n) => (
+                <Suspense key={n.chat.id} fallback={null}>
+                  <NativeView
+                    cwd={n.chat.cwd}
+                    native={n.launch}
+                    command={n.command}
+                    visible={n.chat === c}
+                    onClose={() => {}}
+                    onExit={(code, msg) => void exited(n.chat, code, msg)}
+                  />
+                </Suspense>
+              ))}
+              {isNative ? null : c?.manager && dashboard ? (
+                <div className="dock">
+                  {c.approvals[0] && <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />}
+                  {composer}
+                </div>
+              ) : !cwd ? (
                 <div className="center onboard">
                   <Hero />
                   <h1>Open a project</h1>
@@ -1200,7 +1604,7 @@ function App() {
                   <div className="emptyChat">
                     <div className="center">
                       <Hero />
-                      <h1>What are we building?</h1>
+                      <h1>{c.manager ? 'Manager Clawd' : 'What are we building?'}</h1>
                       <div className="suggestions">
                         {suggestions.map(([Icon, label, value]) => (
                           <button key={label} onClick={() => draft(value)}>
@@ -1216,67 +1620,74 @@ function App() {
               ) : (
                 c && (
                   <>
-                    <div
-                      className="messages"
-                      ref={scroll}
-                      onScroll={(e) => {
-                        const s = e.currentTarget
-                        follow.current = s.scrollHeight - s.scrollTop - s.clientHeight < 72
-                      }}
-                    >
-                      <div className="inner">
-                        {c.more && (
-                          <button disabled={c.loading} onClick={() => read(c, true)}>
-                            <History />
-                            Load earlier messages
-                          </button>
-                        )}
-                        {c.loading && <small>Loading history…</small>}
-                        <ReplySelection
-                          key={c.id}
-                          attach={(q) => {
-                            c.quote = q
-                            paint()
-                            area.current?.focus()
-                          }}
-                        />
-                        <Messages
-                          status={c.status}
-                          agents={c.agents}
-                          rows={c.entries}
-                          turn={c.review}
-                          running={active(c) && !c.approvals.length && !c.waiting && c.status !== 'stopping'}
-                          superMode={c.confirmedUltra}
-                          count={c.entries.length}
-                          cwd={cwd}
-                          session={c.id}
-                          zoom={zoom}
-                        />
-                        {active(c) && <Stream chat={c} follow={follow} />}
-                        {active(c) && <Progress chat={c} />}
-                        {visited && (
-                          <div className="resultCard">
-                            <Globe />
-                            <span className="truncate">
-                              {visited.name} · {visited.url}
-                            </span>
-                            <button onClick={() => web(visited.url)}>Open</button>
-                          </div>
-                        )}
-                        {!!c.review?.changes.length && (
-                          <div className="resultCard">
-                            <FileCode2 />
-                            <span
-                              data-file={c.review.changes.length === 1 ? c.review.changes[0].path : undefined}
-                            >
-                              {c.review.changes.length} {c.review.changes.length === 1 ? 'file' : 'files'}{' '}
-                              changed during turn
-                            </span>
-                            <Stats items={c.review.changes} />
-                            <button onClick={() => panels.open('Review', 'turn')}>View changes</button>
-                          </div>
-                        )}
+                    <div className="reader">
+                      <div
+                        className="messages"
+                        ref={scroll}
+                        onScroll={(e) => {
+                          const s = e.currentTarget
+                          follow.current = s.scrollHeight - s.scrollTop - s.clientHeight < 72
+                        }}
+                      >
+                        <div className="inner">
+                          {c.more && (
+                            <button disabled={c.loading} onClick={() => read(c, true)}>
+                              <History />
+                              Load earlier messages
+                            </button>
+                          )}
+                          {c.loading && <small>Loading history…</small>}
+                          <ReplySelection
+                            key={c.id}
+                            attach={(q) => {
+                              c.quote = q
+                              paint()
+                              area.current?.focus()
+                            }}
+                          />
+                          <Messages
+                            status={c.status}
+                            agents={c.agents}
+                            rows={c.entries}
+                            turn={c.review}
+                            running={
+                              active(c) && !c.approvals.length && !c.waiting && c.status !== 'stopping'
+                            }
+                            superMode={c.confirmedUltra}
+                            count={c.entries.length}
+                            cwd={cwd}
+                            session={c.id}
+                            zoom={zoom}
+                          />
+
+                          {active(c) && <Progress chat={c} />}
+                          {visited && (
+                            <div className="resultCard">
+                              <Globe />
+                              <span className="truncate">
+                                {visited.name} · {visited.url}
+                              </span>
+                              <button onClick={() => web(visited.url)}>Open</button>
+                            </div>
+                          )}
+                          {!!c.review?.changes.length && (
+                            <div className="resultCard">
+                              <FileCode2 />
+                              <span
+                                data-file={
+                                  c.review.changes.length === 1 ? c.review.changes[0].path : undefined
+                                }
+                              >
+                                {c.review.changes.length} {c.review.changes.length === 1 ? 'file' : 'files'}{' '}
+                                changed during turn
+                              </span>
+                              <Stats items={c.review.changes} />
+                              <button onClick={() => panels.open('Review', 'turn')}>View changes</button>
+                            </div>
+                          )}
+                        </div>
                       </div>
+                      <Navigator chat={c} scroll={scroll} />
                     </div>
                     <div className="dock">
                       {c.approvals[0] && (
@@ -1287,8 +1698,8 @@ function App() {
                   </>
                 )
               )}
-              {consoles.includes(cwd) && (
-                <small className="busy">Close the native console to continue here.</small>
+              {!isNative && consoles.includes(cwd) && (
+                <small className="busy">Exit Native CLI in this project to continue here.</small>
               )}
               {busy && busy !== c && (
                 <button className="busy" onClick={() => select(busy)}>
@@ -1315,6 +1726,7 @@ function App() {
                 }}
                 review={
                   <Review
+                    visible={panels.active?.kind === 'Review'}
                     key={cwd}
                     cwd={cwd}
                     turn={c?.review}
@@ -1332,6 +1744,19 @@ function App() {
             )}
           </div>
           <footer className="status">
+            {owner && (
+              <button
+                onClick={() => {
+                  if (owner.running) void api.stop(owner.id)
+                  else
+                    void api
+                      .desktop(owner.cwd, owner.id, false)
+                      .then(() => window.dispatchEvent(new Event('desktop-change')))
+                }}
+              >
+                DeskDive · {owner.running ? 'Stop turn' : 'Disconnect'}
+              </button>
+            )}
             {cwd && (
               <button title={cwd} className="truncate" onClick={() => toggle('Projects')}>
                 <Folder />
@@ -1418,9 +1843,19 @@ function App() {
             computer={[
               computer,
               (v) => {
+                if (!v && owner?.running) {
+                  error('Stop the active DeskDive turn before disabling the panel.')
+                  return
+                }
                 localStorage.setItem('deskdive.panel', String(v))
                 setComputer(v)
-                if (!v) for (const tab of panels.tabs) if (tab.kind === 'Computer Use') panels.close(tab)
+                if (!v) {
+                  if (owner && !owner.running)
+                    void api
+                      .desktop(owner.cwd, owner.id, false)
+                      .then(() => window.dispatchEvent(new Event('desktop-change')))
+                  for (const tab of panels.tabs) if (tab.kind === 'Computer Use') panels.close(tab)
+                }
               },
             ]}
           />

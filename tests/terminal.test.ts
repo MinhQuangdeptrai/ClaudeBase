@@ -66,7 +66,10 @@ test(
       () => stream.includes('Result=42') && stream.match(/PS /g)!.length >= 2,
       'ConPTY command failed',
     )
-    assert.equal((await readFile(join(cwd, 'size.txt'), 'utf8')).trim(), '116')
+    await eventually(
+      async () => (await readFile(join(cwd, 'size.txt'), 'utf8').catch(() => '')).trim() === '116',
+      'Wait for PowerShell to finish saving resized width',
+    )
     service.input(id, 'exit 7\r')
     await eventually(() => exit !== undefined, 'PTY never exited')
     assert.equal(exit, 7)

@@ -13,6 +13,7 @@ type Launch = {
   cols: number
   rows: number
   native: string
+  args?: string[]
   cliPath?: string
   packaged: boolean
 }
@@ -89,7 +90,7 @@ function host() {
           )
             delete env[key as keyof typeof env]
         }
-        const command = cliPath ? [cliPath] : [shell(), '-NoLogo', '-NoProfile']
+        const command = cliPath ? [cliPath, ...(request.args || [])] : [shell(), '-NoLogo', '-NoProfile']
         pty = lib.spawn(join(native, 'supervisor.exe'), ['pty:' + process.pid, ...command], {
           cwd,
           env,
@@ -131,7 +132,7 @@ export class TerminalService {
   private closing = false
   constructor(private readonly emit: (e: TerminalEvent) => void) {}
 
-  start(cwd: string, cols: number, rows: number, cliPath?: string) {
+  start(cwd: string, cols: number, rows: number, cliPath?: string, args?: string[]) {
     if (this.closing) throw Error('ClaudeBase is closing.')
     dimensions(cols, rows)
     if (process.platform !== 'win32' || Number(release().split('.')[2]) < 18309)
@@ -176,7 +177,7 @@ export class TerminalService {
       if ('exit' in message) finish(message.exit)
       else if (this.live.has(id)) this.emit({ id, data: message.data })
     })
-    child.send({ type: 'launch', cwd, cols, rows, native, cliPath, packaged } satisfies Launch)
+    child.send({ type: 'launch', cwd, cols, rows, native, cliPath, args, packaged } satisfies Launch)
     return id
   }
   input(id: string, data: string) {
@@ -193,6 +194,9 @@ export class TerminalService {
     if (!entry) return
     this.live.delete(id)
     entry.child.kill()
+  }
+  get size() {
+    return this.live.size
   }
   shutdown() {
     this.closing = true

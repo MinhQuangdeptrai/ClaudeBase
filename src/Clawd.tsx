@@ -85,6 +85,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   const animate = useContext(Motion)
   const lane = useRef({ x: -1, dir: -1 })
   const [purple, recolor] = useState(superMode)
+  const swarm = large && purple && phase === 'working'
   const last = useRef(superMode)
   const phaseRef = useRef<Phase>(phase)
   const actions = useRef({ play: (_name: string) => {}, paint: () => {} })
@@ -174,7 +175,8 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
     function place() {
       if (!host || !track) return
       max = Math.max(0, track.clientWidth - host.offsetWidth)
-      pos.x = Math.max(0, Math.min(max, pos.x < 0 ? max : pos.x))
+      const inset = swarm ? Math.min(50, max / 2) : 0
+      pos.x = Math.max(inset, Math.min(max - inset, pos.x < 0 ? max : pos.x))
       host.style.transform = 'translateX(' + pos.x + 'px)'
     }
     place()
@@ -300,7 +302,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
     }
     actions.current = { play, paint: () => draw() }
     play(
-      !animate
+      swarm || !animate
         ? 'stand'
         : phase === 'working'
           ? 'laptop'
@@ -322,9 +324,9 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       stopWalk()
       actions.current = { play: () => {}, paint: () => {} }
     }
-  }, [lib, phase, animate, large])
+  }, [lib, phase, animate, large, swarm])
   useEffect(() => {
-    if (!animate || !beat || phase !== 'working') return
+    if (swarm || !animate || !beat || phase !== 'working') return
     if (beat.failed) {
       actions.current.play(choose('disappointed facepalm Dizzy'))
       return
@@ -366,7 +368,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       onPointerDown={
         large
           ? (e) => {
-              if (e.button !== 0 || !animate) return
+              if (e.button !== 0 || !animate || swarm) return
               e.preventDefault()
               const now = Date.now(),
                 n = taps.current.at + 1500 > now ? taps.current.count + 1 : 1
@@ -383,6 +385,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   return large ? (
     <div className="clawd">
       {caption && <span>{caption}</span>}
+      {swarm && <Workstations motion={animate} />}
       {pet}
     </div>
   ) : (
@@ -400,5 +403,52 @@ export function Clawd({ chat: c, onAvailable }: { chat: Chat; onAvailable: (v: b
       : c.status === 'stopping'
         ? 'stopped'
         : c.status
-  return <Pet large phase={phase} superMode={c.confirmedUltra} onAvailable={onAvailable} beat={c.beat} />
+  return (
+    <Pet
+      large
+      phase={phase}
+      superMode={c.confirmedUltra && !(c.status === 'running' && c.ultracode === false)}
+      onAvailable={onAvailable}
+      beat={c.beat}
+    />
+  )
+}
+function Workstations({ motion }: { motion: boolean }) {
+  return (
+    <div className={'workstations ' + (motion ? 'moving' : '')} aria-hidden>
+      {[0, 1, 2, 3].map((i) => (
+        <svg
+          key={i}
+          viewBox="0 0 34 18"
+          shapeRendering="crispEdges"
+          style={{
+            animationDuration: 1800 + 170 * i + 'ms',
+            animationDelay: -380 * i + 'ms',
+            scale: i % 2 ? '-1 1' : '1',
+          }}
+        >
+          <path
+            d={
+              i < 2
+                ? 'M10 10H19V12H25V16H28V21H31V27H35 M16 14H22V18H25V23H28V30H35'
+                : 'M9 11h8V9h7V7h11M12 14h9v-2h7v-2h7'
+            }
+            fill="none"
+            stroke="#8058c7"
+            strokeWidth="2"
+          />
+          <g
+            className="hands"
+            style={{ animationDuration: 310 + 39 * i + 'ms', animationDelay: -120 * i + 'ms' }}
+          >
+            <path fill="#bb92ff" d="M10 8h6v4h-6zM16 11h6v4h-6z" />
+          </g>
+          <path fill="#584b75" d="M2 12h20v3H2z" />
+          <path fill="#30283f" d="M1 2h13v2h1v3h1v3h1v4H4v-2H3V9H2V6H1z" />
+          <path fill="#a39bb9" d="M0 1h13v3h1v3h1v3h1v3H3v-3H2V7H1V4H0z" />
+          <path fill="#ded7ef" d="M0 1h13v1H0zM7 6h3v3H7zM4 13h18v1H4z" />
+        </svg>
+      ))}
+    </div>
+  )
 }

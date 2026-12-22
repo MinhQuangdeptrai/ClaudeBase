@@ -288,6 +288,10 @@ async function desktop(pass) {
         },
         { once: true, capture: true },
       )
+      if (window.base?.onEvent)
+        data.off = window.base.onEvent((e) => {
+          if (e.type === 'delta') (data.events ??= []).push(Date.now())
+        })
       let prev = ''
       const ob = new MutationObserver(() => {
         const text = document.querySelector('.partial')?.textContent
@@ -307,6 +311,7 @@ async function desktop(pass) {
     await w.waitForFunction(
       () =>
         window.stats.ticks.length > 0 ||
+        window.stats.events?.length > 0 ||
         document.querySelector('.approve') ||
         document.querySelector('.usage'),
       null,
@@ -328,7 +333,8 @@ async function desktop(pass) {
     const data = await w.evaluate(() => {
       const { ticks, start, ob } = window.stats
       ob.disconnect()
-      return { ticks, start }
+      window.stats.off?.()
+      return { ticks: ticks.length ? ticks : window.stats.events || [], start, rendered: ticks.length }
     })
     const { ticks, start } = data
     const spawnMs = (await app.evaluate(() => globalThis.lastSpawn)) - start
@@ -337,7 +343,8 @@ async function desktop(pass) {
       spawnMs,
       providerMs: at - start,
       ttftMs: ticks[0] - start,
-      updates: ticks.length,
+      updates: data.rendered,
+      deltaEvents: ticks.length,
       p95GapMs: p95(ticks.slice(1).map((t, i) => t - ticks[i])),
       inputP95: p95(lat),
       active,
@@ -356,10 +363,11 @@ async function desktop(pass) {
     await sleep(500)
     await w.screenshot({ path: '.test/team.png' })
     d.team = await team
-    if (exe.includes('1.4')) await w.locator('.trace[aria-expanded=false]').last().click()
+    if (exe.includes('1.4') || exe.includes('1.5'))
+      await w.locator('.trace[aria-expanded=false]').last().click()
     d.agentsDone = await w.locator('.team .agent[data-status=completed]').count()
     await w.screenshot({ path: '.test/team-end.png' })
-    if (exe.includes('1.3') || exe.includes('1.4')) {
+    if (exe.includes('1.3') || exe.includes('1.4') || exe.includes('1.5')) {
       assert.equal(d.agentsActive, 2)
       assert.equal(d.agentsDone, 2)
       await w.locator('.team>summary').click()

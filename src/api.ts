@@ -19,7 +19,7 @@ export interface Bounds {
   width: number
   height: number
 }
-export type Theme = 'dark' | 'light' | 'system'
+export type Theme = 'deep' | 'dark' | 'light' | 'system'
 export interface Prefs {
   roots: string[]
   cwd: string
@@ -28,7 +28,20 @@ export interface Prefs {
   model: string
   interrupted: Record<string, string>
 }
+export type NativeLaunch = Pick<Run, 'id' | 'resume' | 'model' | 'effort' | 'mode' | 'ultracode'>
+export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').installation>> & {
+  latest?: string
+  available: boolean
+  busy: boolean
+  result: string
+}
 export interface API {
+  ping(): Promise<void>
+  doctor(cwd: string): ReturnType<typeof import('./maintenance').doctor>
+  maintenance(action: 'info' | 'check' | 'update' | 'notes'): Promise<Maintenance>
+  desktopStatus(): Promise<{ id: string; cwd: string; running: boolean } | null>
+  desktop(cwd: string, id: string, enable: boolean): Promise<boolean>
+  stamp(cwd: string, id: string): Promise<number>
   fullAccess(cwd: string, id: string, enable: boolean): Promise<boolean>
   catalog(cwd: string, effort?: boolean): Promise<Catalog>
   listFiles(cwd: string, path: string): Promise<FilePage>
@@ -39,14 +52,21 @@ export interface API {
   browserBounds(bounds: Bounds | null): Promise<void>
   browser(action: BrowserAction, url?: string): Promise<void>
   onBrowser(cb: (state: BrowserState) => void): () => void
-  terminalStart(cwd: string, cols: number, rows: number, claude?: boolean): Promise<string>
+  terminalStart(cwd: string, cols: number, rows: number, native?: NativeLaunch): Promise<string>
   terminalInput(id: string, data: string): Promise<void>
   terminalResize(id: string, cols: number, rows: number): Promise<void>
   terminalClose(id: string): Promise<void>
   onTerminal(cb: (e: TerminalEvent) => void): () => void
   pet(choose?: boolean): Promise<import('./pet-source').Library | null>
   copyText(value: string): Promise<void>
-  diagnostics(): Promise<{ cpu: number; memory: number; processes: number }>
+  diagnostics(): Promise<{
+    cpu: number
+    memory: number
+    processes: number
+    cli: number
+    free: number
+    details: { name: string; cpu: number; memory: number }[]
+  }>
   prefs(): Promise<Prefs>
   info(): Promise<Detection & { gateway: string }>
   discover(): Promise<string[]>
@@ -67,10 +87,9 @@ export interface API {
   edit(path: string, file: string): Promise<void>
   config(path: string, scope: 'user' | 'project' | 'local' | 'instructions' | 'mcp'): Promise<void>
   attach(path: string): Promise<string[]>
-  console(path: string, id: string): Promise<void>
   image(owner: string, bytes: Uint8Array): Promise<string>
   removeImage(owner: string, id: string): Promise<void>
-  run(run: Omit<Run, 'images'> & { imageIds?: string[] }): Promise<void>
+  run(run: Omit<Run, 'images' | 'desktop'> & { imageIds?: string[]; background?: boolean }): Promise<void>
   approve(id: string, key: string, allow: boolean, answers?: Record<string, string>): Promise<void>
   stop(id: string): Promise<void>
   onEvent(cb: (e: RunEvent) => void): () => void

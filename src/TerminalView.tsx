@@ -8,15 +8,17 @@ interface Props {
   cwd: string
   visible: boolean
   onClose: () => void
-  claude?: boolean
+  native?: import('./api').NativeLaunch
+  onExit?: (code: number, reason?: string) => void
   command?: string
 }
 
 export function TerminalView(props: Props) {
-  return <Session key={props.cwd + ':' + !!props.claude} {...props} />
+  return <Session key={props.cwd + ':' + props.native?.id} {...props} />
 }
 
-function Session({ cwd, visible, onClose, claude = false, command }: Props) {
+function Session({ cwd, visible, onClose, native, onExit, command }: Props) {
+  const claude = !!native
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const id = useRef('')
@@ -95,6 +97,7 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
     })
     terminal.onSelectionChange(() => selected(terminal.hasSelection()))
     terminal.attachCustomKeyEventHandler((e) => {
+      if (e.ctrlKey && e.key === 'Tab') return false
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'c' && terminal.hasSelection()) {
         if (e.type === 'keydown') {
           e.preventDefault()
@@ -143,11 +146,12 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
         setStatus('Exited · ' + event.exit)
         confirm('')
         end(true)
+        onExit?.(event.exit)
       }
     }
     const off = api.onTerminal(receive)
     void api
-      .terminalStart(cwd, terminal.cols, terminal.rows, claude)
+      .terminalStart(cwd, terminal.cols, terminal.rows, native)
       .then((key) => {
         if (closed) return api.terminalClose(key)
         id.current = key
@@ -164,6 +168,7 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
         if (closed) return
         starting = false
         waiting.length = 0
+        if (!id.current) onExit?.(125, String(e))
         setStatus('Unavailable')
         warn(String(e).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, ''))
         end(true)
@@ -191,7 +196,9 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
     <section
       className="cb-terminal"
       hidden={!visible}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (!(e.ctrlKey && e.key === 'Tab')) e.stopPropagation()
+      }}
       onPaste={(e) => e.stopPropagation()}
     >
       <div className="term-actions">
@@ -217,9 +224,13 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
         >
           <Eraser />
         </button>
-        <button className="icon" title="Close terminal and stop its processes" onClick={onClose}>
-          <Trash2 />
-        </button>
+        {native ? (
+          <span>/exit to return to Chat</span>
+        ) : (
+          <button className="icon" title="Close terminal and stop its processes" onClick={onClose}>
+            <Trash2 />
+          </button>
+        )}
       </div>
       {insert && !ended && (
         <button

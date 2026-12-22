@@ -25,6 +25,7 @@ export function Stats({ items }: { items: Change[] }) {
   )
 }
 export function Review({
+  visible = true,
   git,
   cwd,
   turn,
@@ -33,6 +34,7 @@ export function Review({
   rev,
   request,
 }: {
+  visible?: boolean
   git?: Git
   cwd: string
   turn?: Git
@@ -52,7 +54,7 @@ export function Review({
     }
   }, [request])
   useEffect(() => {
-    if (scope !== 'Branch') return
+    if (!visible || scope !== 'Branch') return
     let valid = true
     setBranch(undefined)
     window.base.git(cwd, true).then((g) => {
@@ -61,11 +63,11 @@ export function Review({
     return () => {
       valid = false
     }
-  }, [scope, cwd, rev])
+  }, [scope, cwd, rev, visible])
   const data = scope === 'Uncommitted' ? git : scope === 'Branch' ? branch : turn
   const item = data?.changes.find((row) => row.path === file)
   useEffect(() => {
-    if (!item) return
+    if (!item || !visible) return
     if (item.patch !== undefined) {
       setPatch(item.patch)
       return
@@ -83,7 +85,7 @@ export function Review({
     return () => {
       valid = false
     }
-  }, [item, cwd])
+  }, [item, cwd, visible])
   return (
     <section className="review">
       <header>

@@ -71,14 +71,12 @@ const server = createServer(async (req, res) => {
       .flatMap((m: any) => m.content)
       .filter((b: any) => b.type === 'image' && b.source.data === image.toString('base64')).length
   if (reject) {
-    res
-      .writeHead(401, { 'content-type': 'application/json' })
-      .end(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: 'Rejected by local fixture' },
-        }),
-      )
+    res.writeHead(401, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        type: 'error',
+        error: { type: 'authentication_error', message: 'Rejected by local fixture' },
+      }),
+    )
     return
   }
   if (hold) {
@@ -92,6 +90,8 @@ const server = createServer(async (req, res) => {
     (server.address() as any).port +
     '/preview)\n\n' +
     '\x60\x60\x60js\nconst value = 1\nlet result = value\n\x60\x60\x60\n\n<script>window.pwn=1</script>'
+  if (!write && body.includes('first-turn') && !body.includes('second-turn'))
+    await new Promise((r) => setTimeout(r, 1200))
   respond(res, write, rich)
   write = undefined
 })
@@ -349,6 +349,11 @@ try {
   await w.locator('.sentPhoto img').nth(2).waitFor()
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 3)
   await w.getByText('Allow once').click()
+  if (buddy) {
+    await w.locator('.workstations').waitFor()
+    assert.equal(await w.locator('.workstations svg').count(), 4)
+    await w.screenshot({ path: '.test/super15.png' })
+  }
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
   await w
     .locator('.file-entry[data-file="hello.txt"] .treeStats')
@@ -555,6 +560,18 @@ try {
         document.querySelector('.webhost')?.getAttribute('aria-busy') === 'false',
     )
   }
+  if (buddy) {
+    await w.getByTitle('Effort and Ultracode').click()
+    await w.getByRole('switch', { name: 'Ultracode' }).click()
+    await w.keyboard.press('Escape')
+    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
+    await w.locator('textarea').fill('mode off')
+    await w.locator('textarea').press('Enter')
+    await w.locator('.prose').nth(1).waitFor()
+    await w.locator('.usage').filter({ hasText: 'Complete' }).last().waitFor()
+    await w.locator('.clawd canvas:not(.super)').waitFor()
+    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700, 700])
+  }
   await openTab('Terminal')
   assert.equal(await visible(), false)
   await w.locator('.xterm-rows').filter({ hasText: 'PS ' }).waitFor({ timeout: 12000 })
@@ -568,12 +585,22 @@ try {
   await w.locator('.commandList button').filter({ hasText: '/doctor' }).first().click()
   await w.getByText('Insert /doctor').waitFor()
   await w
-    .locator('.cb-terminal:visible .xterm-rows')
+    .locator('.conversation .cb-terminal:visible .xterm-rows')
     .filter({ hasText: /Claude|trust|theme|welcome/i })
     .waitFor({ timeout: 15000 })
   await w.screenshot({ path: '.test/claude-terminal.png' })
-  await w.getByTitle('Close Claude', { exact: true }).click()
-  await w.getByText('Stop terminal', { exact: true }).click()
+  assert.equal(await w.locator('.conversation .cb-terminal:visible').count(), 1)
+  await w.locator('.conversation .xterm-screen').click()
+  for (let i = 0; i < 4 && (await w.locator('.conversation .cb-terminal:visible').count()); i++) {
+    await w.keyboard.press('Control+c')
+    await w.waitForTimeout(250)
+  }
+  await w.locator('.conversation .compose').waitFor()
+  await w
+    .locator('.toast button[title="Dismiss"]')
+    .first()
+    .click({ timeout: 300 })
+    .catch(() => {})
   await w.getByTitle('Add panel tab').click()
   await w.screenshot({ path: '.test/menu.png' })
   await w.locator('.panelmenu').getByText('Review').click()
@@ -603,17 +630,6 @@ try {
   await w.getByText('Stop terminal', { exact: true }).click()
   await w.getByTitle('Toggle side panel').click()
   console.log('PASS preview, file references, session controls, integrated terminal and tab retention')
-  if (buddy) {
-    await w.getByTitle('Effort and Ultracode').click()
-    await w.getByRole('switch', { name: 'Ultracode' }).click()
-    await w.keyboard.press('Escape')
-    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
-    await w.locator('textarea').fill('mode off')
-    await w.locator('textarea').press('Enter')
-    await w.locator('.usage').filter({ hasText: 'Complete' }).nth(1).waitFor()
-    await w.locator('.clawd canvas:not(.super)').waitFor()
-    assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700, 700])
-  }
   await w.getByTitle('Rename session').click()
   await w.locator('[name=title]').fill('First conversation')
   await w.getByText('Save', { exact: true }).click()
@@ -692,7 +708,7 @@ try {
   await w.locator('aside .new').click()
   await w.locator('aside footer button').first().click()
   await w.getByPlaceholder('Search settings').fill('cpu')
-  await w.getByText(/MiB ·/).waitFor()
+  await w.locator('.inspect h3').filter({ hasText: /MiB ·/ }).waitFor()
   await w.getByPlaceholder('Search settings').fill('')
   await w.locator('.settingsNav').getByText('Clawd', { exact: true }).click()
   await w.screenshot({ path: '.test/settings.png' })

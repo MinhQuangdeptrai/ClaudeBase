@@ -1,6 +1,18 @@
 import type { Photo } from './attachments'
 import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
+  model?: string
+  mode?: import('./shared').Run['mode']
+  manager?: boolean
+  queued?: string
+  stamp?: number
+  panel?: string
+  wide?: boolean
+  scroll?: number
+  lastEvent?: number
+  pendingNative?: string
+  plain?: string[]
+  timing?: { start: number; first?: number; delta?: number; end?: number }
   effort?: import('./shared').Effort
   ultracode?: boolean
   thinking?: 'adaptive' | 'disabled'
@@ -14,7 +26,6 @@ export type Chat = {
   status: 'idle' | 'running' | 'stopping' | 'done' | 'failed' | 'stopped'
   partial: string
   waiting?: boolean
-  streamChanged?: () => void
   draft: string
   photos: Photo[]
   staging: number
@@ -40,6 +51,7 @@ export function chat(cwd: string, s?: Session): Chat {
     id: s?.id || crypto.randomUUID(),
     title: s?.title || 'New session',
     saved: !!s,
+    stamp: s?.time,
     entries: [],
     approvals: [],
     status: 'idle',
@@ -54,6 +66,13 @@ export function chat(cwd: string, s?: Session): Chat {
 export const active = (c: Chat) => c.status === 'running' || c.status === 'stopping'
 export function receive(c: Chat, e: RunEvent) {
   if (e.id !== c.id) return
+  c.lastEvent = Date.now()
+  if (c.timing) {
+    const elapsed = Math.round(performance.now() - c.timing.start)
+    if (e.type !== 'review') c.timing.first ??= elapsed
+    if (e.type === 'delta') c.timing.delta ??= elapsed
+    if (e.type === 'end') c.timing.end = elapsed
+  }
   switch (e.type) {
     case 'agent':
       c.agents = [...(c.agents || []).filter((a) => a.id !== e.agent.id), e.agent].sort((a, b) => a.at - b.at)
@@ -84,6 +103,7 @@ export function receive(c: Chat, e: RunEvent) {
         c.turn.tool = { id: e.entry.toolId, at: Date.now(), name: e.entry.tool, file }
       }
       if (e.entry.kind === 'assistant' && !e.entry.parent) c.partial = ''
+      if (e.entry.kind === 'assistant' && !e.entry.parent && active(c)) e.entry.buffered = true
       c.entries.push(e.entry)
       break
     case 'delta':
@@ -106,6 +126,7 @@ export function receive(c: Chat, e: RunEvent) {
         c.agents = c.agents.map((a) =>
           ['running', 'pending', 'paused'].includes(a.status) ? { ...a, status: 'No longer reporting' } : a,
         )
+      for (const row of c.entries) if (row.buffered) delete row.buffered
       c.waiting = false
       c.turn = undefined
       c.beat = undefined

@@ -1,5 +1,6 @@
+import { measurements } from './performance'
 import math from 'remark-math'
-import { lazy, Suspense, memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
+import { useLayoutEffect, memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
 import type { AgentInfo } from './shared'
 import { Pet } from './Clawd'
 import { Fragment, Children } from 'react'
@@ -44,22 +45,23 @@ export function CopyText({ value, label = 'Copy' }: { value: string; label?: str
     </button>
   )
 }
-const Formula = lazy(() => import('./Formula'))
+import Formula from './Formula'
+const highlights = new Map<string, string>()
 function Code({ children, source }: { children?: ReactNode; source?: string }) {
   const props: any = isValidElement<any>(children) ? children.props : {}
   const lang = (props.className || '').replace('language-', '')
   const code = String(props.children ?? '').replace(/\n$/, '')
-  if (source && props.className?.includes('math-display'))
-    return (
-      <Suspense fallback={<pre>{source}</pre>}>
-        <Formula tex={code} source={source} block />
-      </Suspense>
-    )
+  if (source && props.className?.includes('math-display')) return <Formula tex={code} source={source} block />
   // Only highlight.js escaped output is inserted. Markdown HTML remains disabled.
   let html = ''
   if (lang && code.length < 32000 && hljs.getLanguage(lang))
     try {
-      html = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+      const key = lang + '\0' + code
+      html = highlights.get(key) ?? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+      if (html.length < 100000) {
+        highlights.set(key, html)
+        if (highlights.size > 48) highlights.delete(highlights.keys().next().value!)
+      }
     } catch {}
   return (
     <section className="code">
@@ -74,6 +76,10 @@ function Code({ children, source }: { children?: ReactNode; source?: string }) {
 const decorate = (children: ReactNode) =>
   Children.map(children, (x) => (typeof x === 'string' ? linked(x) : x))
 const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }) {
+  const start = performance.now()
+  useLayoutEffect(() => {
+    measurements.format = +(performance.now() - start).toFixed(2)
+  }, [value])
   return (
     <div className="prose">
       <Markdown
@@ -92,11 +98,7 @@ const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }
           code: ({ children, className, node }) => {
             if (className?.includes('math-inline')) {
               const source = value.slice(node?.position?.start.offset, node?.position?.end.offset)
-              return (
-                <Suspense fallback={source}>
-                  <Formula tex={String(children)} source={source} />
-                </Suspense>
-              )
+              return <Formula tex={String(children)} source={source} />
             }
             return <code>{decorate(children)}</code>
           },
@@ -227,6 +229,7 @@ function PhotoView({ picture: p, cwd, session, zoom }: Location & { picture: Pic
     </button>
   )
 }
+const expandedTools = new WeakSet<Entry>()
 function Activity({
   e,
   result,
@@ -242,7 +245,7 @@ function Activity({
   turn?: Git
   cwd: string
 }) {
-  const [expanded, set] = useState(false)
+  const [expanded, set] = useState(() => expandedTools.has(e))
   const { Icon, label, info, file } = summary(e)
   const outcome = result || (e.kind === 'result' ? e : undefined)
   const elapsed =
@@ -257,7 +260,13 @@ function Activity({
   return (
     <details
       className={'tool timeline ' + (e.parent ? 'child' : '')}
-      onToggle={(ev) => set(ev.currentTarget.open)}
+      open={expanded}
+      onToggle={(ev) => {
+        const on = ev.currentTarget.open
+        if (on) expandedTools.add(e)
+        else expandedTools.delete(e)
+        set(on)
+      }}
     >
       <summary data-file={file || undefined}>
         <ChevronRight />
@@ -545,25 +554,35 @@ export const Messages = memo(function Messages({
   }
   const groups: Entry[][] = []
   for (const e of rows) {
+    if (e.buffered) continue
     if (!groups.length || (e.kind === 'user' && !e.parent)) groups.push([])
     groups.at(-1)!.push(e)
   }
   return groups.map((group) => {
     const current = group[0] === rows[last]
     return (
-      <TurnRows
+      <div
         key={rowKey(group[0])}
-        rows={group}
-        results={results}
-        tools={tools}
-        agents={teams.get(group[0])}
-        running={current && running}
-        superMode={current ? superMode : undefined}
-        turn={current ? turn : undefined}
-        cwd={cwd}
-        session={session}
-        zoom={zoom}
-      />
+        className="turnGroup"
+        data-state={group[0].end?.status || (current && running ? 'running' : '')}
+        data-ids={group
+          .map((e) => e.uuid)
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <TurnRows
+          rows={group}
+          results={results}
+          tools={tools}
+          agents={teams.get(group[0])}
+          running={current && running}
+          superMode={current ? superMode : undefined}
+          turn={current ? turn : undefined}
+          cwd={cwd}
+          session={session}
+          zoom={zoom}
+        />
+      </div>
     )
   })
 })

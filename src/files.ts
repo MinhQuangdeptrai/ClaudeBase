@@ -197,7 +197,7 @@ export function watchProject(cwd: string, send: (batch: FileBatch) => void) {
     }
     started ||= Date.now()
     clearTimeout(timer)
-    timer = setTimeout(flush, Math.min(180, Math.max(0, started + 950 - Date.now())))
+    timer = setTimeout(flush, Math.min(240, Math.max(0, started + 950 - Date.now())))
   })
   function close() {
     if (!closed) {

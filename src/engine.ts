@@ -248,6 +248,10 @@ export class Engine {
     private emit: (event: RunEvent) => void,
     private start = query,
     private inspect = detect,
+    private lookup?: (
+      id: string,
+      request: Parameters<import('./manager-tools').Lookup>[0],
+    ) => Promise<unknown>,
   ) {}
 
   async run(run: Run) {
@@ -290,7 +294,7 @@ export class Engine {
       error: 'Claude Code exited without a result. Check the CLI version and native console.',
     }
     let pending = '',
-      lastFlush = 0,
+      announced = false,
       hasText = false
     const usage: Usage = {}
     const recordContext = (used: number, limit: number, rows: import('./shared').ContextRow[]) => {
@@ -319,6 +323,19 @@ export class Engine {
           ...(r.resume ? { resume: r.id } : { sessionId: r.id }),
           ...(r.model ? { model: r.model } : {}),
           settingSources: ['user', 'project', 'local'],
+          ...(r.manager
+            ? {
+                tools: [],
+                strictMcpConfig: true,
+                mcpServers: (await import('./manager-tools')).managerTools(async (request) => {
+                  if (turn.abort.signal.aborted || !this.lookup) throw Error('Expired')
+                  return this.lookup(r.id, request)
+                }),
+                extraArgs: { 'disable-slash-commands': null },
+              }
+            : r.desktop
+              ? { mcpServers: { deskdive: { command: r.desktop, args: ['mcp'] } } }
+              : { disallowedTools: ['mcp__deskdive'] }),
           systemPrompt: { type: 'preset', preset: 'claude_code' },
           permissionMode: r.mode === 'manual' ? 'default' : r.mode,
           ...(r.mode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
@@ -342,7 +359,7 @@ export class Engine {
       const metadata = q
         .initializationResult?.()
         .then((meta) => {
-          rememberCatalog(r.cwd, meta)
+          if (!r.manager) rememberCatalog(r.cwd, meta)
           return meta
         })
         .catch(() => undefined)
@@ -367,11 +384,12 @@ export class Engine {
               }
               if (r.ultracode && !ultra)
                 notice('Ultracode could not be verified. Check Workflow availability in Claude Code.')
-              rememberCatalog(r.cwd, {
-                terminal: m.terminal_slash_commands ?? [],
-                model: m.model,
-                commands: m.slash_commands,
-              })
+              if (!r.manager)
+                rememberCatalog(r.cwd, {
+                  terminal: m.terminal_slash_commands ?? [],
+                  model: m.model,
+                  commands: m.slash_commands,
+                })
               if (r.effort && m.effort !== undefined && m.effort !== r.effort)
                 notice('CLI effort · ' + (m.effort || 'not applied'))
               if (r.mode === 'bypassPermissions' && m.permissionMode !== 'bypassPermissions')
@@ -384,6 +402,7 @@ export class Engine {
                 ultra,
                 commands: (m.slash_commands ?? []).filter((c) => !terminal.has(c)).map(redact),
                 skills: (m.skills ?? []).map(redact),
+                desktopTools: m.tools?.filter((t) => /^mcp__deskdive__/.test(t)),
                 mcp: (m.mcp_servers ?? []).map((s) => redact(s.name + ' · ' + s.status)),
               })
               break
@@ -480,23 +499,13 @@ export class Engine {
         } else if (m.type === 'stream_event' && !m.parent_tool_use_id) {
           const e = m.event
           if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
-            pending += e.delta.text
-            // Coalesce rapid deltas and keep unfinished tokens together for redaction.
-            if (Date.now() - lastFlush >= 16) {
-              let split = pending.length
-              while (
-                split > 0 &&
-                !/[\s\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Thai}]/u.test(
-                  pending[split - 1],
-                )
-              )
-                split--
-              lastFlush = Date.now()
-              if (split > 0) {
-                send({ type: 'delta', text: redact(pending.slice(0, split)) })
-                pending = pending.slice(split)
-              }
+            // Signal first text once. Keep the uncommitted block in the host
+            // for interruption recovery, avoiding repeated IPC and partial redaction.
+            if (!announced && e.delta.text) {
+              send({ type: 'delta', text: '' })
+              announced = true
             }
+            pending += e.delta.text
           }
         } else if (m.type === 'assistant' || m.type === 'user') {
           if (m.type === 'assistant' && !m.parent_tool_use_id && m.context_usage) {
@@ -569,8 +578,13 @@ export class Engine {
               error: describe(m.subtype === 'success' ? m.result : m.errors.join('\n')),
             }
           } else {
-            if (!hasText && m.result)
-              send({ type: 'entry', entry: { kind: 'assistant', text: redact(m.result), ultra } })
+            if (!hasText && (m.result || pending)) {
+              send({ type: 'entry', entry: { kind: 'assistant', text: redact(m.result || pending), ultra } })
+              pending = ''
+            } else if (pending) {
+              send({ type: 'entry', entry: { kind: 'assistant', text: redact(pending), ultra } })
+              pending = ''
+            }
             end = { type: 'end', status: 'done', usage }
           }
         }
@@ -578,6 +592,8 @@ export class Engine {
     } catch (error) {
       end = { type: 'end', status: 'failed', error: turn.startupIssue || describe(error) }
     } finally {
+      if (pending && (turn.abort.signal.aborted || end.status !== 'done'))
+        send({ type: 'delta', text: redact(pending) })
       clearTimeout(slow)
       await close(turn)
       this.active.delete(r.id)

@@ -28,6 +28,40 @@ function belongs(session: SDKSessionInfo, cwd: string) {
       (typeof session.cwd === 'string' && isAbsolute(session.cwd) && relative(cwd, session.cwd) === ''))
   )
 }
+// Volatile, per-session document index. Never serialize prompts or attachment data.
+const index = new Map<string, { stamp: number; rows: { uuid: string; text: string }[]; size: number }>()
+let units = 0
+async function lookup(cwd: string, id: string, stamp: number, needle: string) {
+  const key = cwd + '\0' + id
+  let doc = index.get(key)
+  if (!doc || doc.stamp !== stamp) {
+    if (doc) {
+      units -= doc.size
+      index.delete(key)
+    }
+    const messages = await getSessionMessages(id, { dir: cwd })
+    const rows = messages.flatMap((m) =>
+      m.type === 'system'
+        ? []
+        : entries(m).map((e) => ({ uuid: m.uuid, text: redact(e.text).replace(/\s+/g, ' ') })),
+    )
+    doc = { stamp, rows, size: rows.reduce((n, row) => n + row.text.length + 100, 0) }
+    if (doc.size <= 8000000) {
+      while (index.size && (units + doc.size > 12000000 || index.size >= 2000)) {
+        const oldest = index.keys().next().value!
+        units -= index.get(oldest)!.size
+        index.delete(oldest)
+      }
+      units += doc.size
+      index.set(key, doc)
+    }
+  }
+  for (const r of doc.rows) {
+    const pos = r.text.toLowerCase().indexOf(needle)
+    if (pos >= 0)
+      return { hit: r.uuid, snippet: r.text.slice(Math.max(0, pos - 44), pos + needle.length + 65) }
+  }
+}
 async function discover(cwd: string, search: string): Promise<Session[]> {
   if (typeof search !== 'string' || search.length > 500) throw new Error('Use a shorter search.')
   const needle = search.trim().toLowerCase()
@@ -46,9 +80,8 @@ async function discover(cwd: string, search: string): Promise<Session[]> {
       rows.push(row)
       continue
     }
-    // Parse one transcript at a time. No search index or prompt cache on disk.
-    const messages = await getSessionMessages(id, { dir: cwd })
-    if (messages.some((msg) => msg.type !== 'system' && containsText(msg.message, needle))) rows.push(row)
+    const match = await lookup(cwd, id, item.lastModified, needle).catch(() => undefined)
+    if (match) rows.push({ ...row, ...match })
   }
   return rows
 }
@@ -110,6 +143,7 @@ async function page(messages: Transcript, offset: number): Promise<History> {
       }
     }
     if (!row.length) continue
+    for (const e of row) e.uuid = m.uuid
     groups.push(row)
     for (const item of row) size += item.text.length
   }
