@@ -69,6 +69,7 @@ export interface Detection {
 }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface Run {
+  panels?: boolean
   side?: boolean
   manager?: boolean
   desktop?: string

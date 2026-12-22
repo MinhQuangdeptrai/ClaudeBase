@@ -28,7 +28,11 @@ let win: BrowserWindow
 let browser: PreviewBrowser
 let panelGrant: { id: string; key: string } | undefined
 const openings = new Map<string, (ok: boolean) => void>()
-function panelControl(cwd: string, id: string): import('./panel-tools').PanelControl | undefined {
+function panelControl(
+  cwd: string,
+  id: string,
+  full: boolean,
+): import('./panel-tools').PanelControl | undefined {
   const grant = panelGrant
   if (!grant || grant.id !== id) return
   let working = false
@@ -66,13 +70,12 @@ function panelControl(cwd: string, id: string): import('./panel-tools').PanelCon
       current()
       check(shown, 'Could not open the panel. Check active chat, modal dialogs or an existing draft.')
       if ('panel' in input) return { opened: input.panel }
-      return await browser.control(input, grant.key, current)
+      return await browser.control(input, grant.key, current, full)
     } finally {
       working = false
     }
   }
 }
-let grant: { cwd: string; id: string } | undefined
 let updating = false
 let lastUpdate = ''
 let availableVersion = ''
@@ -341,16 +344,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       return false
     }
     check(!busy.has(prefs.cwd) && !desk, 'Enable panel control before starting a turn.')
-    const result = await dialog.showMessageBox(win, {
-      type: 'question',
-      message: 'Allow Claude to control panels in this chat?',
-      detail:
-        'Claude Code can open panels, navigate the built-in Browser and send page text and controls to your configured provider, including signed-in pages. Clicks and form actions use Claude Code permissions. Only enable for trusted tasks. Switching chats or turning this off revokes access.',
-      buttons: ['Cancel', 'Allow for this chat'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (result.response !== 1) return false
     panelGrant = { id, key: randomUUID() }
     return true
   },
@@ -383,7 +376,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           check(['low', 'medium', 'high', 'xhigh', 'max'].includes(native.effort))
           args.push('--effort', native.effort)
         }
-        if (['plan', 'acceptEdits', 'dontAsk', 'auto'].includes(native.mode))
+        if (['plan', 'acceptEdits', 'dontAsk', 'auto', 'bypassPermissions'].includes(native.mode))
           args.push('--permission-mode', native.mode)
         else args.push('--permission-mode', 'default')
         if (typeof native.ultracode === 'boolean')
@@ -415,26 +408,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   async terminalClose(id) {
     check(!nativeOwners.has(id), 'Use /exit in Claude Code.')
     ptys.close(uuid(id))
-  },
-  async fullAccess(cwd, id, enable) {
-    grant = undefined
-    if (enable !== true) return false
-    uuid(id)
-    root(cwd)
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'warning',
-      title: 'Full access',
-      message: 'Allow Claude Code to skip normal permission prompts?',
-      detail:
-        cwd +
-        '\n\nClaude Code can run commands, change or delete files, and access credentials with your Windows account privileges. This can affect files outside this project. Only enable this in an isolated environment you trust. Switching sessions or projects resets this selection.',
-      buttons: ['Cancel', 'Enable full access'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (response !== 1 || prefs.cwd !== cwd) return false
-    grant = { cwd, id }
-    return true
   },
   async pet(choose) {
     const config = join(app.getPath('userData'), 'pet-location.txt')
@@ -533,14 +506,12 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       if (answer.response !== 1) return prefs
     }
     prefs.roots = [cwd, ...prefs.roots.filter((p) => p !== cwd)]
-    grant = undefined
     if (prefs.cwd !== cwd) panelGrant = undefined
     prefs.cwd = cwd
     save()
     return prefs
   },
   async forget(path) {
-    grant = undefined
     if (desk?.cwd === path && !busy.has(path)) desk = undefined
     check(
       ![...readers.values()].includes(path) && !busy.has(path) && !terminals.has(path),
@@ -555,7 +526,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   },
   async select(path, id) {
     if (panelGrant && id && panelGrant.id !== id) panelGrant = undefined
-    if (grant?.id !== id || grant?.cwd !== path) grant = undefined
     prefs.selected[root(path)] = id ? uuid(id) : ''
     save()
   },
@@ -752,7 +722,10 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     )
     model(r.model)
     if (mode === 'bypassPermissions')
-      check(grant?.id === id && grant.cwd === cwd, 'Confirm full access for this session first.')
+      check(
+        !r.manager && !r.side && !r.background && !desk && prefs.cwd === cwd,
+        'Full access is only available to foreground chats.',
+      )
     check(r.effort === undefined || ['low', 'medium', 'high', 'xhigh', 'max'].includes(r.effort))
     check(r.ultracode === undefined || typeof r.ultracode === 'boolean')
     check(r.thinking === undefined || r.thinking === 'adaptive' || r.thinking === 'disabled')
@@ -782,6 +755,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         return
       }
       check(!resume || native, 'Native transcript missing. Refresh sessions or start a new one.')
+      if (!independent && !r.background && !desk && mode !== 'plan' && r.panels === true && prefs.cwd === cwd)
+        panelGrant = { id, key: randomUUID() }
       if (!r.background && !r.side) prefs.selected[cwd] = id
       if (!independent) prefs.interrupted[cwd] = id
       save()
@@ -807,7 +782,9 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           thinking: r.thinking,
           ultracode: r.ultracode,
         },
-        !independent && !r.background && !desk && mode !== 'plan' ? panelControl(cwd, id) : undefined,
+        r.panels === true && !independent && !r.background && !desk && mode !== 'plan'
+          ? panelControl(cwd, id, mode === 'bypassPermissions')
+          : undefined,
       )
     } catch (err) {
       if (reserved) {

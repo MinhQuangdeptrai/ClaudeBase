@@ -79,7 +79,7 @@ const cache = new Map<string, Chat>()
 const open = new Map<string, Chat>()
 const selections = new Map<string, Partial<Chat>>()
 const modeNames = {
-  manual: 'Ask before edits',
+  manual: 'CLI default',
   plan: 'Plan mode',
   acceptEdits: 'Accept edits',
   dontAsk: 'Deny prompts',
@@ -191,7 +191,7 @@ function App() {
   const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
   const [checking, setChecking] = useState(false)
 
-  const [mode, setMode] = useState<Run['mode']>('manual')
+  const [mode, setMode] = useState<Run['mode']>('bypassPermissions')
   const [highlight, highlightRow] = useState(0)
   const [dismissed, dismiss] = useState(false)
 
@@ -206,7 +206,10 @@ function App() {
   const panels = usePanels(cwd, p?.roots || emptyRoots)
   const [access, allowPanels] = useState('')
   const [requested, showPanel] = useState<Extract<import('./shared').RunEvent, { type: 'panel' }>>()
-  const enabled = !!c && access === c.id
+  const enabled =
+    !!c &&
+    !c.manager &&
+    (access === c.id || (!active(c) && mode === 'bypassPermissions' && !c.panelsOff && !owner))
   useEffect(() => {
     if (access && c?.id !== access) {
       void api.panelAccess(access, false)
@@ -221,6 +224,7 @@ function App() {
       void api.panelAccess(c.id, false)
       return
     }
+    c.panelsOff = !granted
     allowPanels(granted ? c.id : '')
   }
   const git = useWorkspaceGit(
@@ -268,7 +272,13 @@ function App() {
   const checkEffort = view === 'Effort'
   const floating = checkEffort || view === 'Model' || view === 'Permissions' || view === 'Context'
   const effective = c && active(c) ? c.info?.permission : undefined
-  const label = effective === 'default' ? 'manual' : effective || mode
+  const label = c?.manager
+    ? 'Read only'
+    : owner?.id === c?.id && owner
+      ? 'CLI default'
+      : effective === 'default'
+        ? 'manual'
+        : effective || mode
   const shortModel =
     capabilities?.name && capabilities.name !== availableModel && capabilities.name.length < 32
       ? capabilities.name
@@ -610,12 +620,11 @@ function App() {
       id: c.id,
       resume: c.saved,
       model: c.model ?? p?.model ?? '',
-      mode: mode === 'bypassPermissions' ? 'manual' : mode,
+      mode,
       effort: selectedEffort,
       ultracode: c.ultracode,
     }
     setMode(launch.mode)
-    void api.fullAccess(cwd, c.id, false)
     setNative((l) =>
       l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch, command: c.nativeCommand }],
     )
@@ -703,7 +712,7 @@ function App() {
     const prefs = selections.get(x.id)
     if (!cache.has(x.id) && prefs) Object.assign(x, prefs)
     x.model ??= p?.model
-    setMode(x.mode || 'manual')
+    setMode(x.manager ? 'manual' : x.mode || 'bypassPermissions')
     setTabs((old) =>
       old.some((t) => t.id === x.id)
         ? old
@@ -728,7 +737,6 @@ function App() {
     }
     dismiss(false)
     highlightRow(0)
-    void api.fullAccess(x.cwd, x.id, false)
     cache.set(x.id, x)
     open.set(x.cwd, x)
     follow.current = x.scroll == null
@@ -792,7 +800,7 @@ function App() {
     query('')
     setList([])
 
-    setMode('manual')
+    setMode('bypassPermissions')
     if (!path) {
       void api.discover().then(setRecent)
       return
@@ -885,6 +893,7 @@ function App() {
       return error('Session or workspace busy. Your draft is preserved.')
     if (!x || x.staging || x.loading || (!x.draft.trim() && (!x.photos.length || x.quote)))
       return error('Wait for loading to finish and enter a message.')
+    if (enabled) allowPanels(x.id)
     const quote = x.quote
     const prompt = [
       ...(quote
@@ -944,7 +953,8 @@ function App() {
         effort: selectedEffort,
         thinking: capabilities?.adaptive ? x.thinking : undefined,
         ultracode: x.ultracode,
-        mode,
+        panels: enabled,
+        mode: owner?.id === x.id || x.manager ? 'manual' : mode,
       })
     } catch (e) {
       window.dispatchEvent(new Event('desktop-change'))
@@ -1459,35 +1469,35 @@ function App() {
           {view === 'Permissions' && (
             <>
               <p>Applies to your next turn. Existing rules and hooks still apply.</p>
-              {Object.entries(modeNames).map(([k, v], i) => (
-                <button
-                  key={k}
-                  className="option"
-                  onClick={async () => {
-                    const enabled = c && (await api.fullAccess(cwd, c.id, k === 'bypassPermissions'))
-                    c.mode = k === 'bypassPermissions' ? 'manual' : (k as Run['mode'])
-                    setMode(k === 'bypassPermissions' && !enabled ? 'manual' : (k as Run['mode']))
-                    setView('')
-                  }}
-                >
-                  <b>
-                    {v}
-                    {mode === k && <Check />}
-                  </b>
-                  <small>
-                    {
-                      [
-                        'Use Claude Code’s standard permission prompts.',
-                        'Explore and plan before making changes.',
-                        'Let Claude Code approve supported file edits automatically.',
-                        'Automatically decline operations that would require approval.',
-                        'Skip normal permission prompts. Confirmation required.',
-                        'Claude Code classifies tool requests. May incur additional usage.',
-                      ][i]
-                    }
-                  </small>
-                </button>
-              ))}
+              {Object.entries(modeNames)
+                .filter(([k]) => k !== 'manual')
+                .map(([k, v], i) => (
+                  <button
+                    key={k}
+                    className="option"
+                    onClick={() => {
+                      c.mode = k as Run['mode']
+                      setMode(c.mode)
+                      setView('')
+                    }}
+                  >
+                    <b>
+                      {v}
+                      {mode === k && <Check />}
+                    </b>
+                    <small>
+                      {
+                        [
+                          'Explore and plan before making changes.',
+                          'Let Claude Code approve supported file edits automatically.',
+                          'Automatically decline operations that would require approval.',
+                          'Run commands, edit files and control panels without normal prompts. Use trusted projects only.',
+                          'Claude Code classifies tool requests. May incur additional usage.',
+                        ][i]
+                      }
+                    </small>
+                  </button>
+                ))}
             </>
           )}
           {view === 'Effort' && c && (

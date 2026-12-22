@@ -43,7 +43,6 @@ export interface API {
   desktopStatus(): Promise<{ id: string; cwd: string; running: boolean } | null>
   desktop(cwd: string, id: string, enable: boolean): Promise<boolean>
   stamp(cwd: string, id: string): Promise<number>
-  fullAccess(cwd: string, id: string, enable: boolean): Promise<boolean>
   catalog(cwd: string, effort?: boolean): Promise<Catalog>
   listFiles(cwd: string, path: string): Promise<FilePage>
   describe(cwd: string, path: string): Promise<import('./files').FileInfo>

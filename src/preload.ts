@@ -6,7 +6,6 @@ const methods: (keyof API)[] = [
   'pet',
   'copyText',
   'diagnostics',
-  'fullAccess',
   'catalog',
   'listFiles',
   'watchFiles',

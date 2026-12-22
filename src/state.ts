@@ -9,6 +9,7 @@ export type Chat = {
   manager?: boolean
   queued?: string
   stamp?: number
+  panelsOff?: boolean
   panel?: string
   wide?: boolean
   scroll?: number

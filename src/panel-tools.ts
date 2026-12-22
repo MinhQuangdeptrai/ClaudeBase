@@ -34,7 +34,7 @@ const interact = {
 const schemas = { panel: z.object(panel), browse: z.object(browse), interact: z.object(interact) }
 export type PanelCommand = z.infer<(typeof schemas)[keyof typeof schemas]>
 export type PanelControl = (command: PanelCommand) => Promise<unknown>
-export function panelTools(control: PanelControl) {
+export function panelTools(control: PanelControl, full = false) {
   const run = (schema: (typeof schemas)[keyof typeof schemas]) => async (input: PanelCommand) => {
     try {
       const command = schema.parse(input)
@@ -85,7 +85,7 @@ export function panelTools(control: PanelControl) {
   server.tools = [
     { name: 'open_panel', permission_policy: 'always_allow' },
     { name: 'browser', permission_policy: 'always_allow' },
-    { name: 'interact', permission_policy: 'always_ask' },
+    ...(full ? [] : [{ name: 'interact', permission_policy: 'always_ask' as const }]),
   ]
   return { claudebase: server }
 }

@@ -85,7 +85,8 @@ export function pageAction(input: PageAction, lease: string) {
       el.dispatchEvent(new Event('input', { bubbles: true }))
       el.dispatchEvent(new Event('change', { bubbles: true }))
     } else return { error: 'Unsupported field. Ask the user to operate it.' }
-    state.targets?.clear()
+    // Other controls still require the same live node, lease, signature and hit test.
+    state.targets?.delete(input.ref)
     return { dispatched: input.action }
   }
   if (input.action === 'scrollDown' || input.action === 'scrollUp')

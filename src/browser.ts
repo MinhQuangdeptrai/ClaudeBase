@@ -226,7 +226,7 @@ export class PreviewBrowser {
         break
     }
   }
-  async control(input: PageAction, lease: string, check: () => void) {
+  async control(input: PageAction, lease: string, check: () => void, full = false) {
     check()
     if (!this.rect) throw Error('Browser is hidden or blocked. Bring it into view.')
     if (input.action === 'navigate') {
@@ -276,17 +276,19 @@ export class PreviewBrowser {
       if (image.isEmpty()) throw Error('No visible page.')
       const jpeg = image.resize({ width: Math.min(1280, image.getSize().width) }).toJPEG(75)
       if (jpeg.length > 700000) throw Error('Screenshot too large. Use snapshot.')
-      const { response } = await dialog.showMessageBox(this.window, {
-        type: 'warning',
-        message: 'Share this Browser screenshot with Claude Code?',
-        detail:
-          'The visible page image will go to your configured provider. Decline if the page contains private information or secrets.',
-        buttons: ['Cancel', 'Share once'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      verify()
-      if (response !== 1) throw Error('Screenshot declined.')
+      if (!full) {
+        const { response } = await dialog.showMessageBox(this.window, {
+          type: 'warning',
+          message: 'Share this Browser screenshot with Claude Code?',
+          detail:
+            'The visible page image will go to your configured provider. Decline if the page contains private information or secrets.',
+          buttons: ['Cancel', 'Share once'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        verify()
+        if (response !== 1) throw Error('Screenshot declined.')
+      }
       return jpeg.toString('base64')
     }
     const code =
