@@ -45,6 +45,26 @@ try {
   const w = await app.firstWindow()
   await w.getByLabel('Prompt', { exact: true }).waitFor({ timeout: 12000 })
   console.log('startup to prompt ms', Date.now() - start)
+  const latency = await w.evaluate(async () => {
+    const timings = []
+    for (let i = 0; i < 100; i++) {
+      const start = performance.now()
+      await window.base.prefs()
+      timings.push(performance.now() - start)
+    }
+    timings.sort((a, b) => a - b)
+    return { median: timings[49], p95: timings[94] }
+  })
+  const delay = await app.evaluate(async () => {
+    const delays = []
+    for (let i = 0; i < 50; i++) {
+      const start = performance.now()
+      await new Promise((r) => setTimeout(r, 10))
+      delays.push(performance.now() - start - 10)
+    }
+    return delays.sort((a, b) => a - b)[47]
+  })
+  console.log('100 IPC round trips ms', latency, '10 ms main timer p95 drift', delay)
   const health = await get('health')
   console.log(health.status, health.state)
   assert.equal(health.status, 'live')

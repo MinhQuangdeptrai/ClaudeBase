@@ -1,5 +1,5 @@
 import { trace } from './telemetry'
-import { WebContentsView, session, type BrowserWindow } from 'electron'
+import { dialog, WebContentsView, session, type BrowserWindow } from 'electron'
 import { pageAction, type PageAction } from './browser-controls'
 import type { Bounds, BrowserAction, BrowserState } from './api'
 
@@ -260,6 +260,35 @@ export class PreviewBrowser {
       throw Error('Page unavailable or loading. Navigate or retry snapshot.')
     validate(w.getURL())
     const url = w.getURL()
+    if (input.action === 'screenshot') {
+      const verify = () => {
+        check()
+        if (
+          this.view?.webContents !== w ||
+          !this.view.getVisible() ||
+          w.getURL() !== url ||
+          w.isLoadingMainFrame()
+        )
+          throw Error('Browser target changed.')
+      }
+      const image = await w.capturePage()
+      verify()
+      if (image.isEmpty()) throw Error('No visible page.')
+      const jpeg = image.resize({ width: Math.min(1280, image.getSize().width) }).toJPEG(75)
+      if (jpeg.length > 700000) throw Error('Screenshot too large. Use snapshot.')
+      const { response } = await dialog.showMessageBox(this.window, {
+        type: 'warning',
+        message: 'Share this Browser screenshot with Claude Code?',
+        detail:
+          'The visible page image will go to your configured provider. Decline if the page contains private information or secrets.',
+        buttons: ['Cancel', 'Share once'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      verify()
+      if (response !== 1) throw Error('Screenshot declined.')
+      return jpeg.toString('base64')
+    }
     const code =
       '(' + pageAction.toString() + ')(' + JSON.stringify(input) + ',' + JSON.stringify(lease) + ')'
     const result = await w.executeJavaScriptInIsolatedWorld(1367, [{ code }])

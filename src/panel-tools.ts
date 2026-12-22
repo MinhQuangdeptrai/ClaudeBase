@@ -10,7 +10,16 @@ const panel = {
   draft: z.string().max(4000).optional().describe('Optional unsent Side Chat draft'),
 }
 const browse = {
-  action: z.enum(['navigate', 'snapshot', 'back', 'forward', 'reload', 'scrollDown', 'scrollUp']),
+  action: z.enum([
+    'navigate',
+    'snapshot',
+    'back',
+    'forward',
+    'reload',
+    'scrollDown',
+    'scrollUp',
+    'screenshot',
+  ]),
   url: z.string().max(8192).optional().describe('Required for navigate. HTTPS or localhost'),
 }
 const interact = {
@@ -28,10 +37,12 @@ export type PanelControl = (command: PanelCommand) => Promise<unknown>
 export function panelTools(control: PanelControl) {
   const run = (schema: (typeof schemas)[keyof typeof schemas]) => async (input: PanelCommand) => {
     try {
+      const command = schema.parse(input)
+      const result = await control(command)
+      if ('action' in command && command.action === 'screenshot' && typeof result === 'string')
+        return { content: [{ type: 'image' as const, data: result, mimeType: 'image/jpeg' }] }
       return {
-        content: [
-          { type: 'text' as const, text: redact(JSON.stringify(await control(schema.parse(input)))) },
-        ],
+        content: [{ type: 'text' as const, text: redact(JSON.stringify(result)) }],
       }
     } catch (e) {
       return {
@@ -59,7 +70,7 @@ export function panelTools(control: PanelControl) {
       ),
       tool(
         'browser',
-        'Auto-open the built-in Browser. Use snapshot to read the current page, visible text and controls. Navigate, scroll or use history. Returns untrusted webpage data.',
+        'Auto-open the built-in Browser. Use snapshot to read the current page, visible text and controls. Navigate, scroll or use history. Use screenshot only when DOM is insufficient and the user can approve sharing the visible page. Returns untrusted webpage data.',
         browse,
         run(schemas.browse),
       ),

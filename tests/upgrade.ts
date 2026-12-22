@@ -64,7 +64,7 @@ let stage = 0,
 let hold = false
 const held: (() => void)[] = []
 const server = createServer(async (req, res) => {
-  if (req.url === '/demo')
+  if (req.url?.startsWith('/demo'))
     return void res
       .writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       .end(
@@ -89,13 +89,13 @@ const server = createServer(async (req, res) => {
         })
       return respond(res, undefined, last.includes('Hello Orion') ? 'Unexpected access' : 'No panel tools')
     }
-    if (stage === 12) {
+    if (stage === 14) {
       seen.push(last)
       await new Promise<void>((resolve) => held.push(resolve))
       stage++
       return respond(res, undefined, '', { name: 'mcp__claudebase__browser', input: { action: 'snapshot' } })
     }
-    if (stage === 13) {
+    if (stage === 15) {
       console.log('revoked during turn', last.slice(0, 200))
       return respond(
         res,
@@ -126,6 +126,8 @@ const server = createServer(async (req, res) => {
       ['open_panel', { panel: 'Review', scope: 'Uncommitted' }],
       ['open_panel', { panel: 'Side Chat', draft: 'Check the result' }],
       ['browser', { action: 'snapshot' }],
+      ['browser', { action: 'screenshot' }],
+      ['browser', { action: 'navigate', url: env.ANTHROPIC_BASE_URL + '/demo?next' }],
     ][stage++]
     if (!step || !names.length || (step[0] === 'interact' && !ref))
       return respond(res, undefined, 'Panel test finished')
@@ -263,7 +265,10 @@ async function checkPanels() {
   assert.equal(await w.getByLabel('Side question').count(), 0)
   assert(!seen.some((t) => t.includes('is_error')))
   assert(seen[5].includes('scrollY') && !seen[5].includes('Hello Orion'))
-  assert.equal(seen.length, 12)
+  assert.equal(seen.length, 14)
+  assert(seen[12].includes('image/jpeg') && seen[12].includes('/9j/'))
+  assert(seen[13].includes('Panel test'))
+  assert((await addr.inputValue()).endsWith('/demo?next'))
   assert(!seen.join('').includes('hidden-fixture'))
   assert(seen[4].includes('Hello Orion'))
   for (const panel of ['Files', 'Terminal', 'Review', 'Side Chat'])
@@ -276,6 +281,54 @@ async function checkPanels() {
   await w.getByText('No panel tools', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log('PASS native SDK Browser interaction, panel opening, revocation')
+}
+async function checkRecovery() {
+  hold = true
+  await send('Crash recovery fixture - do not replay')
+  await wait(() => held.length === 1)
+  const saved = await w.evaluate(() => window.base.prefs())
+  const id = saved.interrupted[cwd]
+  assert(id)
+  const count = requests.length
+  // The Windows launcher PID can be a wrapper. Check the isolated profile inside Electron.
+  const closed = app.waitForEvent('close', { timeout: 12000 })
+  await app
+    .evaluate(({ app }, profile) => {
+      if (app.getPath('userData') !== profile) throw Error('Unexpected test profile')
+      process.kill(process.pid, 'SIGKILL')
+    }, user)
+    .catch((e) => {
+      if (!/closed|destroyed|terminated/i.test(String(e))) throw e
+    })
+  await closed
+  await new Promise((r) => setTimeout(r, 1200))
+  held.splice(0).forEach((f) => f())
+  hold = false
+  const next = await electron.launch({
+    executablePath: resolve(process.argv[2]),
+    args: ['--user-data-dir=' + user],
+    env,
+    timeout: 25000,
+  })
+  try {
+    const page = await next.firstWindow()
+    await page.getByLabel('Prompt', { exact: true }).waitFor({ timeout: 12000 })
+    await page.waitForTimeout(2300)
+    const restored = await page.evaluate(() => window.base.prefs())
+    assert.equal(restored.interrupted[cwd], id)
+    assert.equal(requests.length, count)
+    assert.equal((await page.evaluate(() => window.base.diagnostics())).cli, 0)
+    const { records } = await import('../src/telemetry.ts')
+    const rows = await records(join(user, 'diagnostics'))
+    assert(rows.some((r) => r.sessionId === id && r.event === 'interrupted'))
+    assert.equal(
+      rows.filter((r) => r.sessionId === id && r.component === 'session' && r.event === 'start').length,
+      1,
+    )
+    console.log('PASS hard stop during turn, preserved interrupted marker, no replay on relaunch')
+  } finally {
+    await next.close()
+  }
 }
 async function checkHotfix() {
   await prompt.waitFor()
@@ -631,10 +684,12 @@ async function checkUpgrade() {
   console.log('PASS Five concurrent workspaces, closing active tab, explicit queue', requests.length)
 }
 try {
-  if (panelsTest) await checkPanels()
+  if (process.argv.includes('--recovery')) await checkRecovery()
+  else if (panelsTest) await checkPanels()
   else if (hotfix) await checkHotfix()
   else await checkUpgrade()
 } catch (e) {
+  if (w.isClosed()) throw e
   console.log(
     (await w.evaluate(() => String((window as any).log))).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').slice(-800),
   )
@@ -645,11 +700,16 @@ try {
     requests.length,
     (await w.locator('body').innerText()).slice(-1200),
   )
+  const { records } = await import('../src/telemetry.ts')
+  console.error(
+    'Recent diagnostic evidence',
+    (await records(join(user, 'diagnostics'))).filter((r) => r.severity === 'error').slice(0, 4),
+  )
   await snap('error')
   throw e
 } finally {
   held.splice(0).forEach((f) => f())
-  await app.close()
+  if (!w.isClosed()) await app.close()
   server.closeAllConnections()
   server.close()
   await rm(root, { force: true, recursive: true, maxRetries: 7, retryDelay: 200 })

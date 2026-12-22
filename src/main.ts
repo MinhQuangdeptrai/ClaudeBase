@@ -83,6 +83,13 @@ let probing = 0
 const ptys = new TerminalService((e) => {
   if (e.exit !== undefined) {
     const path = nativeOwners.get(e.id)
+    const sessionId = nativeIds.get(e.id)
+    if (sessionId)
+      trace('cli', e.exit === 0 || quitting ? 'exit' : 'failure', {
+        sessionId,
+        correlationId: e.id,
+        exitCode: e.exit,
+      })
     if (path) terminals.delete(path)
     nativeOwners.delete(e.id)
     nativeIds.delete(e.id)
@@ -384,6 +391,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         const key = ptys.start(root(cwd), cols, rows, d.path, args)
         nativeOwners.set(key, cwd)
         nativeIds.set(key, id)
+        trace('cli', 'spawn', { sessionId: id, correlationId: key })
         prefs.selected[cwd] = id
         try {
           save()
@@ -877,7 +885,11 @@ else {
         devTools: !app.isPackaged,
       },
     })
-    win.webContents.on('did-start-loading', () => disposeFiles?.())
+    win.webContents.on('did-start-loading', () => {
+      disposeFiles?.()
+      for (const [sessionId, taskId] of queued) trace('queue', 'dropped', { sessionId, taskId })
+      queued.clear()
+    })
     win.on('closed', () => disposeFiles?.())
     const reportVisibility = () => win.webContents.send('visibility', win.isVisible() && !win.isMinimized())
     win.on('minimize', () => win.webContents.send('visibility', false))
@@ -909,7 +921,7 @@ else {
           memoryMiB: m.memory,
           cli: m.cli,
           queued: queued.size,
-          active: [...tasks.keys()].slice(0, 40),
+          active: [...tasks.keys(), ...nativeIds.values()].slice(0, 40),
           browser: browser.health(),
         }
       },
