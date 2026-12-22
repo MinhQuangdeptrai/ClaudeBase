@@ -1,0 +1,30 @@
+{
+  "motion": {
+    "cpu": 0.352,
+    "gpuProcessCPU": 0.145,
+    "MiB": 406
+  },
+  "still": {
+    "cpu": 0.02,
+    "gpuProcessCPU": 0.011,
+    "MiB": 410
+  },
+  "minimized": {
+    "cpu": 0.077,
+    "gpuProcessCPU": 0.059,
+    "MiB": 414
+  },
+  "scroll": {
+    "frames": 180,
+    "fps": 237.4,
+    "p95ms": 4.3,
+    "over17ms": 0
+  },
+  "gitMs": [
+    821,
+    824,
+    824,
+    815
+  ],
+  "burstMs": 622
+}

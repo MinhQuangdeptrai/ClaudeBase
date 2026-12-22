@@ -1,4 +1,4 @@
-# Clawd trong ClaudeBase 1.4
+# Clawd trong ClaudeBase 1.5
 
 ClaudeBase dùng [Claude Pet của yuyongyan](https://github.com/yuyongyan29-dev/claude-pet/tree/5d1fd93b2ee60621d87c0c50303577df3811fe45) làm nguồn chuyển động. [NOTICE](Claude-Pet-NOTICE.txt) loại trừ nhân vật, hình, dữ liệu điểm ảnh và clip khỏi [giấy phép MIT của mã nguồn](Claude-Pet-LICENSE.txt). Chỉ dùng tài sản nếu bạn có quyền sử dụng. Bản phân phối và ZIP mã nguồn không chứa các tài sản này.
 
@@ -10,6 +10,10 @@ git -C "$env:LOCALAPPDATA\ClaudeBase\claude-pet" checkout --detach 5d1fd93b2ee60
 ```
 
 Trong **Settings → Clawd → Choose local sprites.ts**, chọn tệp ở bản clone hoặc khởi động lại ClaudeBase. Ứng dụng thử đường dẫn đã chọn trong hồ sơ, bản clone trong LocalAppData và cuối cùng là `claude-pet/clawd-pet/hooks/sprites.ts` nằm cạnh EXE. Ứng dụng chỉ đọc hai đối tượng JSON trong `clawd-pet/hooks/sprites.ts` sau khi kiểm tra SHA-256 của tệp đã chuẩn hóa xuống dòng. Không chạy mã trong bản clone, đăng ký hook, hoặc cài mod. Nếu thiếu tệp hay mã băm sai, bấm **Claude Pet unavailable · Locate file** ở viền ô nhập để chọn lại. Không có avatar trong câu trả lời. Có thể tắt hoạt ảnh hoặc ẩn riêng linh vật trong **Settings → Clawd**. Chế độ giảm chuyển động của Windows được ưu tiên.
+
+## Super Clawd
+
+Khi Claude Code xác nhận Ultracode và lượt đang làm việc, một Clawd màu tím dùng bốn laptop. Tám tay và mặt lưng laptop là hình SVG mới của giao diện. Chúng dùng chuyển động CSS theo bước, không phát sinh lệnh, tiến trình hoặc agent. Khi cần cấp quyền, Clawd trở về trạng thái chờ. Khi lượt kết thúc, Clawd tiếp tục hành vi nghỉ. Chế độ Performance và giảm chuyển động dừng hoạt ảnh.
 
 ## Liên kết với CLI
 
