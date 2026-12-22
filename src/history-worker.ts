@@ -95,6 +95,7 @@ async function page(messages: Transcript, offset: number): Promise<History> {
     const m = messages[--start]
     const body = m.message as { id?: string; content?: { type: string }[] }
     const row = entries(m)
+    for (const e of row) if (e.kind === 'user') e.archived = true
     if (m.type === 'assistant' && typeof body?.id === 'string') for (const e of row) e.messageId = body.id
     if (m.type === 'user' && Array.isArray(body?.content)) {
       const pictures = body.content.flatMap((b, index) =>

@@ -13,6 +13,7 @@ export function Stats({ items }: { items: Change[] }) {
       minus += item.minus
     }
   }
+  if (!items.some((c) => c.plus != null && c.minus != null)) return null
   return (
     <span
       className="stats"

@@ -28,6 +28,8 @@ let write: string | undefined = join(cwd, 'hello.txt'),
 const image = await sharp('src/mark.svg').png().toBuffer()
 let received = 0
 let modelRequests = 0
+let reject = false,
+  quoted = false
 let retry = false
 const server = createServer(async (req, res) => {
   if (req.url === '/retry' && !retry) {
@@ -47,6 +49,14 @@ const server = createServer(async (req, res) => {
   modelRequests++
   for await (const chunk of req) body += chunk
   const payload = JSON.parse(body)
+  if (body.includes('second-turn')) {
+    const submitted = payload.messages
+      .filter((m: any) => m.role === 'user')
+      .map((m: any) => JSON.stringify(m))
+      .find((s: string) => s.includes('second-turn'))
+
+    quoted ||= !!submitted?.includes('> Ready\\n\\nsecond-turn')
+  }
   if (!payload.stream) {
     res.writeHead(400).end()
     return
@@ -60,17 +70,28 @@ const server = createServer(async (req, res) => {
     received = payload.messages
       .flatMap((m: any) => m.content)
       .filter((b: any) => b.type === 'image' && b.source.data === image.toString('base64')).length
+  if (reject) {
+    res
+      .writeHead(401, { 'content-type': 'application/json' })
+      .end(
+        JSON.stringify({
+          type: 'error',
+          error: { type: 'authentication_error', message: 'Rejected by local fixture' },
+        }),
+      )
+    return
+  }
   if (hold) {
     waiting = true
     return
   }
   if (body.includes('second-turn') && body.includes('first-turn')) restored = true
   const rich =
-    'Fixture response ✓\n\n| File | State |\n|:--|:--|\n| hello.txt:1 | **Ready** |\n\n' +
+    'Fixture response ✓ · $x^2+1$ · \x60sample\x60\n\n| File | State |\n|:--|:--|\n| hello.txt:1 | **Ready** |\n\n' +
     '[Preview](http://127.0.0.1:' +
     (server.address() as any).port +
     '/preview)\n\n' +
-    '\x60\x60\x60js\nconst value = 1\n\x60\x60\x60\n\n<script>window.pwn=1</script>'
+    '\x60\x60\x60js\nconst value = 1\nlet result = value\n\x60\x60\x60\n\n<script>window.pwn=1</script>'
   respond(res, write, rich)
   write = undefined
 })
@@ -79,6 +100,7 @@ const addr = server.address()
 assert(addr && typeof addr !== 'string')
 Object.assign(env, {
   CLAUDE_CONFIG_DIR: cfg,
+  CLAUDE_CODE_MAX_RETRIES: '0',
   ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + addr.port,
   ANTHROPIC_API_KEY: 'local-fixture',
   ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
@@ -179,10 +201,40 @@ try {
     const pic = await mascot.boundingBox()
     const box = await w.locator('.compose').boundingBox()
     assert(
-      pic && box && Math.abs(pic.y + pic.height - box.y) <= 1.5 && box.x + box.width - pic.x - pic.width < 20,
+      pic &&
+        box &&
+        Math.abs(pic.y + pic.height - box.y) <= 1.5 &&
+        pic.x >= box.x &&
+        pic.x + pic.width <= box.x + box.width + 1,
     )
+    await w.waitForTimeout(500)
+    assert.equal(await mascot.count(), 1)
+    assert(Math.abs((await mascot.boundingBox())!.x - pic.x) > 12)
+    await mascot.evaluate((canvas) => canvas.parentElement!.getAnimations()[0].finish())
+    await w.waitForFunction(
+      () =>
+        document.querySelector<HTMLCanvasElement>('.clawd canvas')?.style.scale.startsWith('1') &&
+        document.querySelector<HTMLCanvasElement>('.clawd canvas')?.dataset.clip === 'walk',
+    )
+    const left = await mascot.boundingBox()
+    await w.waitForTimeout(400)
+    assert((await mascot.boundingBox())!.x > left!.x + 8)
+    await w.emulateMedia({ reducedMotion: 'reduce' })
+    await w.locator('.clawd canvas[data-clip=stand]').waitFor({ timeout: 2500 })
+    await w.emulateMedia({ reducedMotion: 'no-preference' })
+    await w.locator('.clawd canvas[data-clip=walk]').waitFor({ timeout: 2500 })
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize())
+    await w.waitForTimeout(600)
+    const hidden = await w.evaluate(() => [
+      document.hidden,
+      document.querySelector('.clawd canvas')?.getAttribute('data-clip'),
+    ])
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
+    console.log('minimized', hidden)
+    assert.equal(hidden[1], 'stand')
+    await w.locator('.clawd canvas[data-clip=walk]').waitFor()
     const frame = await mascot.getAttribute('data-clip')
-    await mascot.click()
+    await mascot.dispatchEvent('pointerdown', { button: 0 })
     await w.waitForFunction(
       (src) => document.querySelector('.clawd canvas')?.getAttribute('data-clip') !== src,
       frame,
@@ -193,6 +245,20 @@ try {
   await w.getByRole('slider', { name: 'Effort level' }).waitFor({ timeout: 12000 })
   assert.equal(modelRequests, 0)
   await w.keyboard.press('Escape')
+  await w.getByTitle('Model', { exact: true }).click()
+  assert.equal(await w.locator('.veil').count(), 0)
+  await w.locator('.modelMenu [role=option]').first().waitFor()
+  const anchor = await w.locator('.modelMenu').boundingBox()
+  assert(
+    anchor && anchor.y + anchor.height <= (await w.getByTitle('Model', { exact: true }).boundingBox())!.y + 1,
+  )
+  await w.screenshot({ path: '.test/model.png' })
+  await w.keyboard.press('ArrowDown')
+  await w.keyboard.press('Enter')
+  await w.locator('.modelMenu').waitFor({ state: 'hidden' })
+  await w.getByTitle('Model', { exact: true }).click()
+  await w.keyboard.press('Escape')
+  await w.locator('.modelMenu').waitFor({ state: 'hidden' })
   await w.getByTitle('Model', { exact: true }).click()
   await w.getByPlaceholder('Filter or enter an exact model ID').fill('unknown-effort-model')
   await w.getByText('Use ID').click()
@@ -212,12 +278,14 @@ try {
   await w.getByPlaceholder('Filter or enter an exact model ID').fill('claude-opus-4-8')
   await w.getByText('Use ID').click()
   await w.getByTitle('Effort and Ultracode').click()
-  const track = await slider.boundingBox()
+  let track = await slider.boundingBox()
   assert(track)
   assert.equal(await slider.getAttribute('max'), '4')
   assert.equal(await w.locator('[role=dialog] .clawd').count(), 0)
   await slider.click({ position: { x: track.width / 2, y: track.height / 2 } })
   assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
+  track = await slider.boundingBox()
+  assert(track)
   await w.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
   await w.mouse.down()
   await w.mouse.move(track.x + track.width - 8, track.y + track.height / 2, { steps: 10 })
@@ -264,11 +332,14 @@ try {
       const old = Element.prototype.animate
       ;(window as any).shifts = []
       Element.prototype.animate = function (...args) {
-        if (this.matches('.clawd canvas'))
+        if (this.matches('.clawd canvas') && (args[1] as KeyframeAnimationOptions).iterations !== Infinity)
           (window as any).shifts.push((args[1] as KeyframeAnimationOptions).duration)
         return old.apply(this, args)
       }
     })
+  await w.getByTitle('Open in panel').click()
+  await w.locator('.panelmenu button').filter({ hasText: 'Files' }).click()
+  await w.locator('.file-tree').waitFor()
   await w.locator('textarea').fill('first-turn · Hello from 東京')
   await w.locator('textarea').press('Enter')
   await w.getByText('Allow once').waitFor()
@@ -279,6 +350,11 @@ try {
   assert.equal((await readdir(join(user, 'temporary-images'))).length, 3)
   await w.getByText('Allow once').click()
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
+  await w
+    .locator('.file-entry[data-file="hello.txt"] .treeStats')
+    .filter({ hasText: /U.*\+1/ })
+    .waitFor()
+  await w.getByTitle('Close Files', { exact: true }).click()
   if (buddy)
     await w.waitForFunction(
       () => document.querySelector<HTMLCanvasElement>('.clawd canvas')?.width === 48,
@@ -289,16 +365,64 @@ try {
   assert.equal(await readFile(join(cwd, 'hello.txt'), 'utf8'), 'Hello 東京')
   if (buddy) {
     assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
-    await w.locator('article canvas.super').waitFor()
+    assert.equal(await w.locator('article canvas').count(), 0)
     await w.locator('.compose .clawd canvas.super').waitFor()
-    assert.equal(await w.locator('article canvas').first().getAttribute('data-clip'), 'stand')
+    assert.equal(await mascot.count(), 1)
   }
   await w.locator('.prose table strong').getByText('Ready').waitFor()
   assert.equal(await w.evaluate(() => !!(window as any).pwn), false)
   await w.locator('.prose pre .hljs-keyword').first().waitFor()
-  await w.locator('.switchRaw').first().click()
-  await w.locator('.raw').filter({ hasText: '**Ready**' }).waitFor()
-  await w.locator('.switchRaw').first().click()
+  assert.equal(await w.locator('.switchRaw,.timeline').count(), 0)
+  assert.equal(await w.locator('.trace').getAttribute('aria-expanded'), 'false')
+  assert.equal(await w.locator('.replyActions .usage').innerText(), 'Complete')
+  const gap = await w.evaluate(
+    () =>
+      document.querySelector('.replyActions')!.getBoundingClientRect().top -
+      document.querySelector('.prose')!.getBoundingClientRect().bottom,
+  )
+  assert(Math.round(gap) >= 6 && Math.round(gap) <= 8)
+  await app!.evaluate(({ clipboard }) => {
+    clipboard.writeText = async (text) => {
+      ;(globalThis as any).testCopy = text
+    }
+  })
+  await w.getByTitle('Copy response').first().click()
+  await w.locator('.replyActions [title=Copied]').first().waitFor()
+  assert((await app!.evaluate(() => (globalThis as any).testCopy)).includes('**Ready**'))
+  await w.screenshot({ path: '.test/folded.png' })
+  await w.getByTitle('Context inspector').click()
+  await w
+    .locator('.inspector')
+    .filter({ hasText: /of .*tokens/ })
+    .waitFor()
+  await w.screenshot({ path: '.test/context.png' })
+  await w.getByText('Compact now', { exact: true }).click({ timeout: 3000 })
+  await w.locator('.inspector').getByText('Cancel').click()
+  await w.keyboard.press('Escape')
+  const quote = async (selector: string) => {
+    const node = w.locator(selector).first()
+    await node.scrollIntoViewIfNeeded()
+    await node.evaluate((el) => {
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      const sel = getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(r)
+    })
+    await w.locator('.replySelection').click({ timeout: 3000 })
+    assert(await w.locator('textarea').evaluate((el) => el === document.activeElement))
+    return await w.locator('.quoted span').textContent()
+  }
+  await w.locator('.formula math').first().waitFor()
+  assert.equal(await quote('.formula'), '$x^2+1$')
+  await w.getByTitle('Remove quote').click()
+  assert.equal(await quote('.prose p code'), 'sample')
+  await w.getByTitle('Remove quote').click()
+  assert.equal(await quote('.prose pre code'), 'const value = 1\nlet result = value')
+  await w.screenshot({ path: '.test/reply.png' })
+  await w.getByTitle('Remove quote').click()
+  assert.equal(modelRequests, 2)
+  await w.locator('.trace').click()
   await w.locator('.timeline summary').first().click()
   await w.locator('.timeline pre').first().waitFor()
   await w.locator('.timeline summary').first().click()
@@ -321,7 +445,7 @@ try {
   await w.locator('.prose .reference[data-file="hello.txt"]').first().click()
   await w.locator('.file-preview mark').filter({ hasText: 'Hello 東京' }).waitFor()
   await openTab('Files')
-  await w.locator('.file-entry[title="hello.txt"]').click()
+  await w.locator('.file-entry[data-file="hello.txt"]').click()
   await w.locator('.file-preview pre').filter({ hasText: 'Hello 東京' }).waitFor()
   await w.getByTitle('Reference in prompt').click()
   await w.locator('.compose .files').getByText('hello.txt').click()
@@ -486,7 +610,7 @@ try {
     assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700])
     await w.locator('textarea').fill('mode off')
     await w.locator('textarea').press('Enter')
-    await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
+    await w.locator('.usage').filter({ hasText: 'Complete' }).nth(1).waitFor()
     await w.locator('.clawd canvas:not(.super)').waitFor()
     assert.deepEqual(await w.evaluate(() => (window as any).shifts), [700, 700])
   }
@@ -512,11 +636,13 @@ try {
   assert.equal(await w.getByText('Remove image', { exact: true }).count(), 0)
   await w.keyboard.press('Escape')
   assert((await w.locator('.tokens').innerText()).includes(buddy ? '45' : '30'))
-  if (buddy) await w.locator('article canvas.super').first().waitFor()
+  assert.equal(await w.locator('article canvas').count(), 0)
+  assert.equal(await quote('.prose table strong'), 'Ready')
   await w.locator('textarea').fill('second-turn')
   await w.locator('textarea').press('Enter')
   await w.locator('.usage').filter({ hasText: 'Complete' }).waitFor()
   assert(restored)
+  assert(quoted)
   await w.locator('#search').fill('first-turn')
   await w.locator('nav').getByText('First conversation').waitFor()
   hold = true
@@ -532,6 +658,37 @@ try {
   await w.getByTitle('Stop turn (Esc)').click()
   await w.getByText(/Turn interrupted/).waitFor()
   if (buddy) await w.locator('.clawd span').waitFor({ state: 'hidden' })
+  await w.locator('.usage').filter({ hasText: 'Stopped' }).waitFor()
+  hold = false
+  await w.locator('aside .new').click()
+  write = join(cwd, 'denied.txt')
+  await w.locator('textarea').fill('permission fixture')
+  await w.locator('textarea').press('Enter')
+  await w.locator('.approve').getByText('Deny', { exact: true }).click()
+  await w.locator('.trace .red').filter({ hasText: '1 tool error' }).waitFor()
+  assert(!existsSync(write || join(cwd, 'denied.txt')))
+  await w.locator('.trace').click()
+  await w.locator('.timeline .red').first().waitFor()
+  await w.screenshot({ path: '.test/denied.png' })
+  await w.getByTitle('Context inspector').click()
+  await w.getByText('Compact now', { exact: true }).click()
+  await w.getByText('Run /compact', { exact: true }).click()
+  await w.locator('.bubble').filter({ hasText: '/compact' }).waitFor()
+  await w.getByTitle('Stop turn (Esc)').waitFor({ state: 'hidden', timeout: 25000 })
+  await w.getByText('Claude Code compacted the context.', { exact: true }).waitFor()
+  await w.getByTitle('Context inspector').click()
+  await w
+    .locator('.inspector')
+    .filter({ hasText: /manual/ })
+    .waitFor()
+  await w.screenshot({ path: '.test/compact.png' })
+  await w.keyboard.press('Escape')
+  reject = true
+  await w.locator('textarea').fill('credential error fixture')
+  await w.locator('textarea').press('Enter')
+  await w.locator('.usage').filter({ hasText: 'Failed' }).last().waitFor()
+  await w.locator('.note.error').first().waitFor()
+  reject = false
   await w.locator('aside .new').click()
   await w.locator('aside footer button').first().click()
   await w.getByPlaceholder('Search settings').fill('cpu')
@@ -548,8 +705,16 @@ try {
     await toggle.click()
     await mascot.waitFor()
   } else if (process.env.CLAUDEBASE_NO_BUDDY === '1') {
-    await w.getByText(/Claude Pet unavailable/).waitFor()
+    await w.locator('.petMissing').waitFor()
+    await app!.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, resolve('.reference/claude-pet/clawd-pet/hooks/sprites.ts'))
     assert.equal(await w.locator('.clawd').count(), 0)
+    await w.keyboard.press('Escape')
+    await w.screenshot({ path: '.test/unavailable.png' })
+    await w.locator('.petMissing').click()
+    await w.locator('.clawd canvas').waitFor()
+    await w.locator('aside footer button').first().click()
   }
   await w.locator('.settingsNav').getByText('MCP Servers').click()
   await w.getByRole('switch', { name: 'Show Computer Use panel' }).click()

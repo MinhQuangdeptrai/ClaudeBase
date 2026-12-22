@@ -1,3 +1,5 @@
+import { watch } from 'node:fs'
+import type { FileBatch } from './shared'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep, resolve } from 'node:path'
 import { resolveFile } from './workspace.js'
@@ -138,3 +140,75 @@ export async function describe(cwd: string, input: string) {
   return { path, absolute, dir, external, copy }
 }
 export type FileInfo = Awaited<ReturnType<typeof describe>>
+
+export function projectPaths(paths: string[]) {
+  if (!Array.isArray(paths) || !paths.length || paths.length > 512) throw Error('Invalid project batch')
+  return paths.map((path) => {
+    if (!path) throw Error('Missing project path')
+    return parts(path).join('/')
+  })
+}
+// Only identify selected/expanded paths and rename candidates. Never traverse links.
+export async function fileIds(cwd: string, paths: string[]) {
+  const output: [string, string][] = []
+  for (let i = 0; i < paths.length; i += 12)
+    await Promise.all(
+      paths.slice(i, i + 12).map(async (path) => {
+        try {
+          const names = parts(path),
+            name = names.pop()!
+          const entry = await lstat(join(await directory(cwd, names), name), { bigint: true })
+          if (entry.ino && (entry.isDirectory() || (entry.isFile() && entry.nlink === 1n)))
+            output.push([path, entry.dev + ':' + entry.ino])
+        } catch {
+          /* Missing or inaccessible path. */
+        }
+      }),
+    )
+  return output
+}
+export function watchProject(cwd: string, send: (batch: FileBatch) => void) {
+  const paths = new Set<string>()
+  let reset = false,
+    index = false,
+    closed = false,
+    started = 0,
+    timer: ReturnType<typeof setTimeout> | undefined
+  function flush() {
+    if (closed) return
+    send({ cwd, paths: [...paths], reset, index })
+    started = 0
+    paths.clear()
+    reset = index = false
+  }
+  const watcher = watch(cwd, { recursive: true, persistent: false }, (_, value) => {
+    if (closed) return
+    const path = value?.replaceAll('\\', '/')
+    if (!path) reset = true
+    else if (/^\.git(?:\/|$)/i.test(path)) {
+      if (!/^\.git(?:\/(?:index|HEAD|packed-refs|refs\/heads\/.+))?$/i.test(path) || path.endsWith('.lock'))
+        return
+      index = true
+    } else {
+      if (path.split('/').some((part) => !part || unsafeName.test(part))) return
+      if (paths.size < 512) paths.add(path)
+      else reset = true
+      if (/(?:^|\/)(\.gitignore|\.gitattributes)$/.test(path)) index = true
+    }
+    started ||= Date.now()
+    clearTimeout(timer)
+    timer = setTimeout(flush, Math.min(180, Math.max(0, started + 950 - Date.now())))
+  })
+  function close() {
+    if (!closed) {
+      closed = true
+      clearTimeout(timer)
+      watcher.close()
+    }
+  }
+  watcher.on('error', () => {
+    if (!closed) send({ cwd, paths: [], failed: true })
+    close()
+  })
+  return close
+}

@@ -3,10 +3,13 @@ import type { API } from './api'
 const methods: (keyof API)[] = [
   'prefs',
   'pet',
+  'copyText',
   'diagnostics',
   'fullAccess',
   'catalog',
   'listFiles',
+  'watchFiles',
+  'fileIds',
   'describe',
   'fileAction',
   'external',
@@ -40,6 +43,16 @@ const methods: (keyof API)[] = [
   'stop',
 ]
 contextBridge.exposeInMainWorld('base', {
+  onVisible(cb: Parameters<API['onVisible']>[0]) {
+    const listener = (_: unknown, visible: boolean) => cb(visible)
+    ipcRenderer.on('visibility', listener)
+    return () => ipcRenderer.off('visibility', listener)
+  },
+  onFiles(cb: Parameters<API['onFiles']>[0]) {
+    const listener = (_: unknown, e: any) => cb(e)
+    ipcRenderer.on('files', listener)
+    return () => ipcRenderer.off('files', listener)
+  },
   onBrowser(cb: Parameters<API['onBrowser']>[0]) {
     const listener = (_: unknown, e: any) => cb(e)
     ipcRenderer.on('browser', listener)

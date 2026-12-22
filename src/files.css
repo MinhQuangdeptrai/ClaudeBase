@@ -92,3 +92,22 @@
   overflow: auto;
   flex: 1;
 }
+.treeStats {
+  display: inline-flex;
+  margin-left: auto;
+  white-space: nowrap;
+  gap: 6px;
+  align-items: center;
+  font: 11px var(--mono);
+  color: var(--dim);
+}
+.treeStats .stats,
+.treeStats small {
+  font-size: 11px;
+}
+.file-entry:disabled:has(.treeStats) {
+  opacity: 0.8;
+}
+.file-tree {
+  overflow-anchor: none;
+}

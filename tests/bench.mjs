@@ -356,9 +356,10 @@ async function desktop(pass) {
     await sleep(500)
     await w.screenshot({ path: '.test/team.png' })
     d.team = await team
+    if (exe.includes('1.4')) await w.locator('.trace[aria-expanded=false]').last().click()
     d.agentsDone = await w.locator('.team .agent[data-status=completed]').count()
     await w.screenshot({ path: '.test/team-end.png' })
-    if (exe.includes('1.3')) {
+    if (exe.includes('1.3') || exe.includes('1.4')) {
       assert.equal(d.agentsActive, 2)
       assert.equal(d.agentsDone, 2)
       await w.locator('.team>summary').click()

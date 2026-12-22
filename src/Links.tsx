@@ -147,7 +147,7 @@ export function FileMenu({
   if (!menu) return null
   const { file: f, x, y, line } = menu
   const action = (a: Parameters<typeof window.base.fileAction>[2]) => window.base.fileAction(cwd, f.path, a)
-  const copy = (value: string) => navigator.clipboard.writeText(value)
+  const copy = (value: string) => window.base.copyText(value)
   return (
     <div
       ref={ref}

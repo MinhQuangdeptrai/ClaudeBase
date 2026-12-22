@@ -370,6 +370,7 @@ export function Panel({
   panels: p,
   cwd,
   blocked,
+  git,
   review,
   attach,
   refresh,
@@ -380,6 +381,7 @@ export function Panel({
   panels: Panels
   cwd: string
   blocked: boolean
+  git?: import('./shared').Git
   review: ReactNode
   attach: (name: string) => void
   refresh: () => void
@@ -497,7 +499,15 @@ export function Panel({
               {t.kind === 'Browser' ? (
                 <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
               ) : t.kind === 'Files' ? (
-                <FileView command={t.command} request={t.request} cwd={t.cwd} attach={attach} />
+                <FileView
+                  current={t.cwd === cwd}
+                  git={t.cwd === cwd ? git : undefined}
+                  refreshGit={refresh}
+                  command={t.command}
+                  request={t.request}
+                  cwd={t.cwd}
+                  attach={attach}
+                />
               ) : t.kind === 'Computer Use' ? (
                 computer && t.cwd === cwd && <Computer chat={chat} stop={stop} />
               ) : t.kind === 'Review' ? (

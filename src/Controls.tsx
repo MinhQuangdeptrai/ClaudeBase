@@ -1,46 +1,92 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Check, CornerDownLeft, SquareTerminal, Zap } from 'lucide-react'
 import type { Catalog } from './catalog'
 import type { Effort } from './shared'
 export function Models({ data, model, pick }: { data: Catalog; model: string; pick: (s: string) => void }) {
   const [filter, set] = useState('')
+  const [focus, move] = useState(-1)
+  const list = useRef<HTMLDivElement>(null)
+  const query = filter.trim()
+  const custom = model && !data.models.some((m) => m.id === model) ? [{ id: model, name: model }] : []
+  const rows = [{ id: '', name: 'CLI default' }, ...custom, ...data.models.filter((m) => m.id)].filter(
+    (m) => !query || (m.id + ' ' + m.name).toLowerCase().includes(query.toLowerCase()),
+  )
+  useEffect(() => {
+    list.current?.children[focus]?.scrollIntoView({ block: 'nearest' })
+  }, [focus])
   return (
-    <>
-      <p>Choose the CLI default or select a model ID. An override stays selected until you change it.</p>
-      <button className="option" onClick={() => pick('')}>
-        <b>CLI default {!model && <Check />}</b>
-        <small>{data.model || 'Resolved at launch'}</small>
-      </button>
+    <div className="modelChoices">
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (filter.trim()) pick(filter.trim())
+          if (focus >= 0 && rows[focus]) pick(rows[focus].id)
+          else if (query) pick(query)
         }}
       >
         <input
           autoFocus
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls="modelList"
+          aria-activedescendant={focus >= 0 ? 'model-' + focus : undefined}
           placeholder="Filter or enter an exact model ID"
+          aria-label="Find a model"
           value={filter}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            set(e.target.value)
+            move(-1)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              if (rows.length)
+                move(
+                  e.key === 'ArrowDown'
+                    ? (focus + 1) % rows.length
+                    : focus <= 0
+                      ? rows.length - 1
+                      : focus - 1,
+                )
+            }
+          }}
         />
-        <button disabled={!filter.trim()} className="primary">
-          Use ID
-        </button>
+        {query && (
+          <button type="button" onClick={() => pick(query)}>
+            Use ID
+          </button>
+        )}
       </form>
-      {data.models
-        .filter((m) => (m.id + ' ' + m.name).toLowerCase().includes(filter.trim().toLowerCase()))
-        .map((m) => (
-          <button className="option modelitem" key={m.id} onClick={() => pick(m.id)}>
+      <div role="listbox" id="modelList" ref={list}>
+        {rows.map((m, i) => (
+          <button
+            type="button"
+            id={'model-' + i}
+            role="option"
+            aria-selected={m.id === model}
+            className={'option modelitem ' + (focus === i ? 'hover' : '')}
+            key={m.id}
+            onClick={() => pick(m.id)}
+            title={m.id || data.model}
+          >
             <b>
-              {m.id}
+              {m.id ? (m.name !== m.id && m.name.length < 32 ? m.name : shortModel(m.id)) : m.name}
               {m.id === model && <Check />}
             </b>
-            {m.name !== m.id && <small>{m.name}</small>}
+            <small className="truncate">{m.id || data.model || 'Resolved at launch'}</small>
           </button>
         ))}
+      </div>
       {data.note && <p>{data.note}</p>}
-    </>
+    </div>
   )
+}
+export function shortModel(id: string) {
+  return id
+    .split('/')
+    .at(-1)!
+    .replace(/^claude-/, '')
+    .replace(/-\d{4,8}$/, '')
 }
 export function Efforts({
   checking,

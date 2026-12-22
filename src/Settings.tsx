@@ -33,6 +33,7 @@ function Metrics() {
 export function Settings({
   prefs,
   model,
+  fallbackModels,
   change,
   view,
   version,
@@ -47,6 +48,7 @@ export function Settings({
   permission,
 }: {
   prefs: Prefs
+  fallbackModels: React.ReactNode
   model: string
   change: (theme: Theme) => void
   view: (v: string) => void
@@ -97,8 +99,14 @@ export function Settings({
         <Toggle value={show} title="Show Clawd above the prompt" />
         <Toggle value={animate} title="Animate Clawd" />
         <p>Reduced motion follows Windows.</p>
-        {available===false?<p>Claude Pet unavailable. Local sprites.ts missing or incompatible. See docs/CLAWD.md.</p>:available&&<p>Verified local Claude Pet library</p>}
-        <button className="row" onClick={locatePet}>Choose local sprites.ts…</button>
+        {available === false ? (
+          <p>Claude Pet unavailable. Local sprites.ts missing or incompatible. See docs/CLAWD.md.</p>
+        ) : (
+          available && <p>Verified local Claude Pet library</p>
+        )}
+        <button className="row" onClick={locatePet}>
+          Choose local sprites.ts…
+        </button>
       </>,
     ],
     ['Performance', 'cpu memory diagnostics processes', <Metrics />],
@@ -124,9 +132,13 @@ export function Settings({
       'Models & API',
       'provider gateway endpoint effort thinking ultracode ' + model,
       <>
-        <button className="row" onClick={() => view('Model')}>
-          Model · {model}
-        </button>
+        {c ? (
+          <button className="row" title="Choose model" onClick={() => view('Model')}>
+            Model · {model}
+          </button>
+        ) : (
+          fallbackModels
+        )}
         <p>Endpoint · {gateway || 'CLI default'}</p>
         {config('user', 'Open user settings')}
       </>,
@@ -182,8 +194,18 @@ export function Settings({
     ['Usage', 'tokens context cache cost', <p>{usageDetail(c?.total)}</p>],
     [
       'Advanced',
-      'claude code console CLI installation session authentication',
+      'claude code console CLI installation session authentication diagnostics raw',
       <>
+        {c && (
+          <details className="diagnosticOutput">
+            <summary>Assistant output · current conversation</summary>
+            {c.entries
+              .filter((e) => e.kind === 'assistant' && !e.parent)
+              .map((e, i) => (
+                <pre key={i}>{e.text}</pre>
+              ))}
+          </details>
+        )}
         <button className="row" onClick={() => view('Claude Code')}>
           Claude Code configuration
         </button>

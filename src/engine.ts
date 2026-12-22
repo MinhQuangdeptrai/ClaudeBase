@@ -282,8 +282,8 @@ export class Engine {
 
   private async execute(turn: Turn, r: Run) {
     const send: Send = (e) => this.emit({ ...e, id: r.id })
-    const notice = (text: string) =>
-      send({ type: 'entry', entry: { kind: 'notice', text: redact(text).slice(0, 12000) } })
+    const notice = (text: string, progress = false) =>
+      send({ type: 'entry', entry: { kind: 'notice', progress, text: redact(text).slice(0, 12000) } })
     let end: End = {
       type: 'end',
       status: 'failed',
@@ -293,8 +293,16 @@ export class Engine {
       lastFlush = 0,
       hasText = false
     const usage: Usage = {}
+    const recordContext = (used: number, limit: number, rows: import('./shared').ContextRow[]) => {
+      if (!Number.isFinite(used) || used < 0 || !Number.isFinite(limit) || limit <= 0) return
+      usage.context = used
+      usage.limit = limit
+      usage.breakdown = rows
+        ?.filter((r) => Number.isFinite(r.tokens) && r.tokens >= 0)
+        .map(({ id, name, tokens, kind }) => ({ id, name: redact(name), tokens, kind }))
+    }
     const slow = setTimeout(
-      () => notice('Still starting Claude Code. Startup hooks and MCP servers may take time.'),
+      () => notice('Still starting Claude Code. Startup hooks and MCP servers may take time.', true),
       25000,
     )
     try {
@@ -394,11 +402,18 @@ export class Engine {
               )
               break
             case 'compact_boundary':
+              if (m.compact_metadata)
+                usage.compact = {
+                  trigger: m.compact_metadata.trigger,
+                  before: m.compact_metadata.pre_tokens,
+                  after: m.compact_metadata.post_tokens,
+                  at: Date.now(),
+                }
               notice('Claude Code compacted the context.')
               break
             case 'status':
               if (m.permissionMode) send({ type: 'permission', value: m.permissionMode })
-              if (m.status === 'compacting') notice('Compacting context…')
+              if (m.status === 'compacting') notice('Compacting context…', true)
               if (m.compact_result === 'failed') notice(m.compact_error || 'Compaction failed.')
               break
             case 'session_state_changed':
@@ -421,7 +436,7 @@ export class Engine {
                   at: Date.now(),
                   status: 'running',
                 })
-              } else notice('Task started · ' + m.description)
+              } else notice('Task started · ' + m.description, true)
               break
             }
             case 'task_updated': {
@@ -448,7 +463,8 @@ export class Engine {
                     ? { status: m.status, result: redact(m.summary) }
                     : { last: m.last_tool_name && redact(m.last_tool_name) }),
                 })
-              } else if (m.subtype === 'task_notification') notice('Task ' + m.status + ' · ' + m.summary)
+              } else if (m.subtype === 'task_notification')
+                notice('Task ' + m.status + ' · ' + m.summary, m.status === 'completed')
               break
             }
             case 'session_writes_lost':
@@ -484,8 +500,11 @@ export class Engine {
           }
         } else if (m.type === 'assistant' || m.type === 'user') {
           if (m.type === 'assistant' && !m.parent_tool_use_id && m.context_usage) {
-            usage.context = m.context_usage.total_tokens
-            usage.limit = m.context_usage.raw_max_tokens
+            recordContext(
+              m.context_usage.total_tokens,
+              m.context_usage.raw_max_tokens,
+              m.context_usage.categories,
+            )
           }
           for (const entry of entries(m)) {
             if (entry.kind === 'user') continue
@@ -515,6 +534,27 @@ export class Engine {
             send({ type: 'entry', entry })
           }
         } else if (m.type === 'result') {
+          // Summary uses the existing process and local estimates. Never request full counts.
+          // Earlier builds may not understand the summary option. Only rely
+          // on the summary contract from the verified native release onward.
+          const [major, minor, patch] = d.version.split('.').map(Number)
+          const supportsSummary = major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 355)))
+          if (supportsSummary && !m.is_error && usage.context == null && q.getContextUsage) {
+            let timer: NodeJS.Timeout | undefined
+            try {
+              const summary = await Promise.race([
+                q.getContextUsage({ detail: 'summary' }),
+                new Promise<null>((resolve) => {
+                  timer = setTimeout(() => resolve(null), 350)
+                }),
+              ])
+              if (summary) recordContext(summary.totalTokens, summary.rawMaxTokens, summary.categories)
+            } catch {
+              /* Older or already closed CLI. No guessed context. */
+            } finally {
+              clearTimeout(timer)
+            }
+          }
           usage.duration = m.duration_ms
           usage.cost = m.total_cost_usd
           usage.input = m.usage?.input_tokens

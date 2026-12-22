@@ -4,6 +4,9 @@ export interface Session {
   time: number
 }
 export interface Entry {
+  archived?: boolean
+  progress?: boolean
+  end?: { status: 'done' | 'failed' | 'stopped'; duration?: number }
   kind: 'user' | 'assistant' | 'tool' | 'result' | 'error' | 'notice'
   text: string
   tool?: string
@@ -28,6 +31,13 @@ export interface History {
   more: boolean
   next: number
   total?: Usage
+}
+export interface FileBatch {
+  cwd: string
+  paths: string[]
+  reset?: boolean
+  index?: boolean
+  failed?: boolean
 }
 export interface Change {
   plus?: number
@@ -63,7 +73,15 @@ export interface Run {
   ultracode?: boolean
   images?: { media_type: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; data: string }[]
 }
+export type ContextRow = {
+  id?: string
+  name: string
+  tokens: number
+  kind: 'used' | 'free' | 'buffer' | 'deferred'
+}
 export interface Usage {
+  breakdown?: ContextRow[]
+  compact?: { trigger: 'manual' | 'auto'; before: number; after?: number; at: number }
   input?: number
   output?: number
   cacheRead?: number

@@ -1,3 +1,4 @@
+import { ReplySelection } from './ReplySelection'
 import { useEffect, useLayoutEffect, useState, useReducer, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { stage, discard, releasePictures, type Photo } from './attachments'
@@ -42,18 +43,20 @@ import {
 } from 'lucide-react'
 import { chat, receive, active, age, basename, type Chat } from './state'
 import { FileMenu } from './Links'
+import { Context } from './Context'
 import { Settings } from './Settings'
 import { Review, Stats } from './Review'
 import { Messages, Approve, CopyText } from './messages'
 import type { Prefs, Theme } from './api'
-import type { Run, Session, Git } from './shared'
+import { useWorkspaceGit } from './liveGit'
+import type { Run, Session } from './shared'
 import './style.css'
 import './photos.css'
 import './panels.css'
 import './compact.css'
 import { Progress, Tokens } from './Processing'
 import { Panel, PanelButtons, usePanels } from './Panel'
-import { Models, Efforts, CommandList } from './Controls'
+import { Models, shortModel as abbreviate, Efforts, CommandList } from './Controls'
 import { Clawd, Motion } from './Clawd'
 import type { Catalog } from './catalog'
 
@@ -138,19 +141,29 @@ function App() {
   const [consoles, setConsoles] = useState<string[]>([])
   const [sidebar, side] = useState(true)
   const [animate, setAnimate] = useState(() => localStorage.getItem('clawd.still') !== 'true')
-  const [visible,setVisible]=useState(!document.hidden)
-  useEffect(()=>{
-    const media=matchMedia('(prefers-reduced-motion: reduce)')
-    const update=()=>setVisible(!media.matches&&!document.hidden)
+  const [visible, setVisible] = useState(!document.hidden)
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    let shown = true
+    const update = () => setVisible(shown && !media.matches && !document.hidden)
+    const off = api.onVisible((value) => {
+      shown = value
+      update()
+    })
     update()
-    media.addEventListener('change',update);document.addEventListener('visibilitychange',update)
-    return()=>{media.removeEventListener('change',update);document.removeEventListener('visibilitychange',update)}
-  },[])
+    media.addEventListener('change', update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      off()
+      media.removeEventListener('change', update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [])
   const [showClawd, setShowClawd] = useState(() => localStorage.getItem('clawd.hidden') !== 'true')
   const [clawdAvailable, setClawdAvailable] = useState<boolean>()
   const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
   const [checking, setChecking] = useState(false)
-  const [git, setGit] = useState<Git>()
+
   const [mode, setMode] = useState<Run['mode']>('manual')
   const [highlight, highlightRow] = useState(0)
   const [dismissed, dismiss] = useState(false)
@@ -164,6 +177,11 @@ function App() {
   const c = open.get(cwd)
   const [computer, setComputer] = useState(() => localStorage.getItem('deskdive.panel') === 'true')
   const panels = usePanels(cwd, p?.roots || emptyRoots)
+  const git = useWorkspaceGit(
+    cwd,
+    rev,
+    panels.visibleTabs.some((t) => t.kind === 'Files'),
+  )
   const [external, setExternal] = useState(() => localStorage.getItem('links.external') === 'true')
   const web = (url: string) => (external ? void api.external(url) : panels.open('Browser', url))
   const [visited, visit] = useState<{ url: string; name: string }>()
@@ -198,14 +216,38 @@ function App() {
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
   const checkEffort = view === 'Effort'
-  const floating = checkEffort || view === 'Permissions'
+  const floating = checkEffort || view === 'Model' || view === 'Permissions' || view === 'Context'
   const effective = c && active(c) ? c.info?.permission : undefined
   const label = effective === 'default' ? 'manual' : effective || mode
-  const shortModel = availableModel
-    .split('/')
-    .at(-1)!
-    .replace(/^claude-/, '')
-    .replace(/-\d{4,8}$/, '')
+  const shortModel =
+    capabilities?.name && capabilities.name !== availableModel && capabilities.name.length < 32
+      ? capabilities.name
+      : abbreviate(availableModel)
+  const pop = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const node = pop.current
+    if (!node || !['Model', 'Effort'].includes(view)) return
+    const trigger = node.parentElement!.querySelector<HTMLElement>(
+      view === 'Model' ? 'button[title="Model"]' : 'button[title="Effort and Ultracode"]',
+    )!
+    const update = () => {
+      if (!node.parentElement || !trigger) return
+      const dock = node.parentElement!.getBoundingClientRect(),
+        r = trigger.getBoundingClientRect()
+      node.style.right = Math.max(0, Math.min(dock.width - node.offsetWidth, dock.right - r.right)) + 'px'
+      node.style.bottom = dock.bottom - r.top + 6 + 'px'
+      node.style.maxHeight = Math.max(120, r.top - 60) + 'px'
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(node.parentElement!)
+    observer.observe(trigger)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [view, availableModel, c?.effort, c?.ultracode])
   useEffect(() => {
     if (!floating) return
     function dismissPanel(e: Event) {
@@ -258,6 +300,7 @@ function App() {
         !active(t) &&
         !t.draft &&
         !t.files.length &&
+        !t.quote &&
         !t.photos.length &&
         !t.staging &&
         open.get(t.cwd) !== t
@@ -285,6 +328,8 @@ function App() {
         releasePictures(x.entries)
         x.total = h.total
       }
+      if (!more)
+        x.confirmedUltra = h.entries.findLast((row) => row.kind === 'assistant' && !row.parent)?.ultra
       x.entries = more ? [...h.entries, ...x.entries] : h.entries
       x.more = h.more
       x.offset = h.next
@@ -317,7 +362,7 @@ function App() {
     setView('')
     query('')
     setList([])
-    setGit(undefined)
+
     setMode('manual')
     if (!path) {
       void api.discover().then(setRecent)
@@ -384,17 +429,28 @@ function App() {
       consoles.includes(cwd) ||
       x.staging ||
       x.loading ||
-      (!x.draft.trim() && !x.photos.length)
+      (!x.draft.trim() && (!x.photos.length || x.quote))
     )
       return
+    const quote = x.quote
     const prompt = [
+      ...(quote
+        ? [
+            quote.text
+              .split('\n')
+              .map((line) => '> ' + line)
+              .join('\n'),
+            '',
+          ]
+        : []),
       x.draft.trim(),
       ...x.files.map((f) => '@' + JSON.stringify(f.replaceAll('\\', '/'))),
     ].join('\n')
     const before = x.draft,
       files = x.files,
       photos = x.photos
-    if (photos.length) x.sent = { photos, draft: before, files }
+    if (photos.length) x.sent = { photos, draft: before, files, quote }
+    x.quote = undefined
     x.photos = []
     if (!x.entries.length && !x.saved) x.title = prompt.split('\n')[0].slice(0, 90) || 'Image attachment'
     x.status = 'running'
@@ -433,6 +489,7 @@ function App() {
       x.photos = photos
       x.draft = before
       x.files = files
+      x.quote = quote
       x.status = 'failed'
       error(clean(e))
       paint()
@@ -482,6 +539,7 @@ function App() {
             if (!x.draft) {
               x.draft = x.sent.draft
               x.files = x.sent.files
+              x.quote ??= x.sent.quote
             }
             if (e.status === 'failed')
               x.entries.push({
@@ -534,16 +592,7 @@ function App() {
       clearTimeout(t)
     }
   }, [cwd, q, rev])
-  useEffect(() => {
-    if (!cwd) return
-    let valid = true
-    api.git(cwd).then((g) => {
-      if (valid) setGit(g)
-    })
-    return () => {
-      valid = false
-    }
-  }, [cwd, rev])
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || (e.target as HTMLElement)?.closest?.('.toolbody')) return
@@ -583,7 +632,7 @@ function App() {
   }, [c, typed, c?.status, panels.active, panels.width, sidebar])
   if (!p) return null
   const fresh = c && !c.entries.length && !c.loading && !active(c)
-  const u = c?.usage
+
   const items = list.slice(0, limit)
   if (!q)
     for (const x of cache.values())
@@ -591,7 +640,7 @@ function App() {
         x.cwd === cwd &&
         !items.some((s) => s.id === x.id) &&
         (!x.saved || active(x)) &&
-        (x.entries.length || active(x) || x.draft || x.photos.length || x.files.length)
+        (x.entries.length || active(x) || x.draft || x.photos.length || x.files.length || x.quote)
       )
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
   const sessionName = c?.title || 'New session'
@@ -662,6 +711,22 @@ function App() {
             e.target.value = ''
           }}
         />
+        {c.quote && (
+          <div className="quoted" data-source={c.quote.message}>
+            <span>{c.quote.text}</span>
+            <button
+              className="icon"
+              title="Remove quote"
+              onClick={() => {
+                c.quote = undefined
+                paint()
+                area.current?.focus()
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        )}
         {(c.photos.length > 0 || c.staging > 0) && (
           <div className="photos">
             {c.photos.map((f) => (
@@ -779,7 +844,13 @@ function App() {
             <Slash />
           </button>
           <span className="spacer" />
-          <button title="Model" aria-label={'Model · ' + availableModel} onClick={() => toggle('Model')}>
+          <button
+            data-trigger
+            aria-expanded={view === 'Model'}
+            title="Model"
+            aria-label={'Model · ' + availableModel}
+            onClick={() => toggle('Model')}
+          >
             <Layers />
             <span className="truncate" title={availableModel}>
               {shortModel}
@@ -810,7 +881,7 @@ function App() {
                 !!busy ||
                 consoles.includes(cwd) ||
                 !!c.staging ||
-                (!c.draft.trim() && !c.photos.length) ||
+                (!c.draft.trim() && (!c.photos.length || !!c.quote)) ||
                 c.loading ||
                 !!info?.error
               }
@@ -848,14 +919,18 @@ function App() {
           </button>
         )}
       </div>
-      {floating && (
+      {floating && view !== 'Context' && (
         <section
+          ref={pop}
           className={
-            'pickerMenu ' + (checkEffort ? 'effortMenu' : 'permissionMenu') + (c.ultracode ? ' enabled' : '')
+            'pickerMenu ' +
+            (checkEffort ? 'effortMenu' : view === 'Model' ? 'modelMenu' : 'permissionMenu') +
+            (c.ultracode ? ' enabled' : '')
           }
           role="group"
           aria-label={view}
         >
+          {view === 'Model' && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
           {view === 'Permissions' && (
             <>
               <p>Applies to your next turn. Existing rules and hooks still apply.</p>
@@ -914,7 +989,7 @@ function App() {
     </>
   )
   return (
-    <Motion.Provider value={animate&&visible&&view!=='Settings'&&!(panels.wide&&panels.active)}>
+    <Motion.Provider value={animate && visible && view !== 'Settings' && !(panels.wide && panels.active)}>
       <div
         className={'app ' + p.theme}
         onPaste={(e) => {
@@ -1157,7 +1232,16 @@ function App() {
                           </button>
                         )}
                         {c.loading && <small>Loading history…</small>}
+                        <ReplySelection
+                          key={c.id}
+                          attach={(q) => {
+                            c.quote = q
+                            paint()
+                            area.current?.focus()
+                          }}
+                        />
                         <Messages
+                          status={c.status}
                           agents={c.agents}
                           rows={c.entries}
                           turn={c.review}
@@ -1192,16 +1276,6 @@ function App() {
                             <button onClick={() => panels.open('Review', 'turn')}>View changes</button>
                           </div>
                         )}
-                        {u && (
-                          <div className="usage">
-                            {[
-                              c.status === 'done' ? 'Complete' : c.status === 'failed' ? 'Failed' : 'Stopped',
-                              u.duration != null && (u.duration / 1000).toFixed(1) + ' s',
-                            ]
-                              .filter(Boolean)
-                              .join('   ·   ')}
-                          </div>
-                        )}
                       </div>
                     </div>
                     <div className="dock">
@@ -1224,12 +1298,13 @@ function App() {
             </div>
             {cwd && (
               <Panel
+                git={git}
                 panels={panels}
                 cwd={cwd}
                 computer={computer}
                 chat={c}
                 stop={stop}
-                blocked={(!!view && !floating) || !!err || drag}
+                blocked={view === 'Context' || (!!view && !floating) || !!err || drag}
                 refresh={refresh}
                 attach={(name) => {
                   if (c) {
@@ -1264,10 +1339,34 @@ function App() {
               </button>
             )}
             <div className="spacer" />
-            {u?.context != null && (
-              <span>
-                {u.context.toLocaleString()} {u.limit ? ' / ' + u.limit.toLocaleString() : ''} context
-              </span>
+            {c && (
+              <Context
+                key={c.id + String(view === 'Context')}
+                usage={c.windowUsage}
+                compact={c.compact}
+                stale={active(c)}
+                toggle={() => toggle('Context')}
+                open={view === 'Context'}
+                canCompact={
+                  !!c.saved &&
+                  !busy &&
+                  !c.loading &&
+                  !c.staging &&
+                  !consoles.includes(cwd) &&
+                  !c.draft &&
+                  !c.files.length &&
+                  !c.photos.length &&
+                  !c.quote &&
+                  !!(
+                    c.info?.commands.includes('compact') ||
+                    data.commands.some((v) => v.name === 'compact' && !v.terminal)
+                  )
+                }
+                submit={() => {
+                  c.draft = '/compact'
+                  void send()
+                }}
+              />
             )}
             <Tokens total={c?.total} />
             <button onClick={() => toggle('Claude Code')}>
@@ -1284,8 +1383,12 @@ function App() {
             gateway={data.gateway || info?.gateway}
             permission={modeNames[label as Run['mode']] || label}
             model={availableModel}
+            fallbackModels={!c && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
             terminal={terminal}
-            view={setView}
+            view={(v) => {
+              if (v === 'Model' || v === 'Permissions') panels.max(false)
+              setView(v)
+            }}
             change={async (theme) => {
               await api.settings(theme, p.model)
               setP({ ...p, theme })
@@ -1363,9 +1466,6 @@ function App() {
                   <input name="title" required maxLength={120} autoFocus defaultValue={c.title} />
                   <button className="primary">Save</button>
                 </form>
-              )}
-              {view === 'Model' && (
-                <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />
               )}
               {view === 'Commands' && (
                 <CommandList data={data} skills={c?.info?.skills || []} pick={insertCommand} />

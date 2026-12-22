@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -16,16 +16,50 @@ import {
 import hljs from 'highlight.js/lib/common'
 import type { FilePage, FilePreview } from './files'
 import { basename } from './state'
+import { Stats } from './Review'
+import { covers } from './liveGit'
+import type { Change, Git, FileBatch } from './shared'
 import './files.css'
 
 interface Props {
+  current: boolean
+  git?: Git
+  refreshGit: () => void
   command?: string
   request?: number
   cwd: string
   attach: (file: string) => void
 }
 
+const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+function decorations(git?: Git) {
+  const direct = new Map<string, Change>(),
+    folders = new Map<string, Change[]>(),
+    deleted = new Map<string, Map<string, boolean>>()
+  for (const change of git?.changes || []) {
+    direct.set(change.path, change)
+    let path = change.path
+    while (path) {
+      const dir = parentOf(path)
+      if (dir) {
+        if (!folders.has(dir)) folders.set(dir, [])
+        folders.get(dir)!.push(change)
+      }
+      if (change.status === 'D') {
+        if (!deleted.has(dir)) deleted.set(dir, new Map())
+        deleted.get(dir)!.set(path, path !== change.path)
+      }
+      path = dir
+    }
+  }
+  return { direct, folders, deleted }
+}
 type TreeProps = {
+  ghost?: boolean
+  expanded: Set<string>
+  toggle: (path: string) => void
+  changes: ReturnType<typeof decorations>
+  versions: Map<string, number>
   cwd: string
   dir: string
   selected: string
@@ -34,11 +68,28 @@ type TreeProps = {
   revision: number
 }
 
-const Tree = memo(function Tree({ cwd, dir, selected, select, filter, revision }: TreeProps) {
+const Tree = memo(function Tree({
+  cwd,
+  dir,
+  selected,
+  select,
+  filter,
+  revision,
+  ghost: deletedDir,
+  versions,
+  expanded,
+  toggle,
+  changes,
+}: TreeProps) {
   const [page, setPage] = useState<FilePage>()
   const [failed, setFailed] = useState(false)
-  const [expanded, setExpanded] = useState(new Set<string>())
+  const version = versions.get(dir)
   useEffect(() => {
+    if (deletedDir) {
+      setPage({ items: [], truncated: false })
+      setFailed(false)
+      return
+    }
     let live = true
     setFailed(false)
     window.base.listFiles(cwd, dir).then(
@@ -52,16 +103,17 @@ const Tree = memo(function Tree({ cwd, dir, selected, select, filter, revision }
     return () => {
       live = false
     }
-  }, [cwd, dir, revision])
+  }, [cwd, dir, revision, version, deletedDir])
   if (failed) return <p>Could not read folder. Check access and refresh.</p>
   if (!page) return <p>Loading…</p>
-  function toggle(path: string) {
-    const next = new Set(expanded)
-    if (next.has(path)) next.delete(path)
-    else next.add(path)
-    setExpanded(next)
-  }
-  const shown = page.items.filter(
+  const ghosts = changes.deleted.get(dir)
+  const existing = ghosts ? new Set(page.items.map((i) => i.path)) : undefined
+  const missing = ghosts
+    ? [...ghosts]
+        .filter(([path]) => !existing?.has(path))
+        .map(([path, directory]) => ({ path, name: basename(path), directory, ghost: true }))
+    : []
+  const shown = [...page.items, ...missing].filter(
     (item) => expanded.has(item.path) || item.path.toLowerCase().includes(filter),
   )
   return (
@@ -69,6 +121,9 @@ const Tree = memo(function Tree({ cwd, dir, selected, select, filter, revision }
       {!shown.length && <p>{filter ? 'No matching items' : 'Empty folder'}</p>}
       {shown.map((item) => {
         const open = expanded.has(item.path)
+        const ghost = 'ghost' in item
+        const change = changes.direct.get(item.path)
+        const stats = change ? [change] : !open && item.directory ? changes.folders.get(item.path) : undefined
         const Icon = item.directory
           ? open
             ? FolderOpen
@@ -81,19 +136,35 @@ const Tree = memo(function Tree({ cwd, dir, selected, select, filter, revision }
             <button
               className={'file-entry ' + (selected === item.path ? 'selected' : '')}
               data-file={item.path}
-              title={item.path}
+              disabled={ghost && !item.directory}
+              title={
+                item.path +
+                (stats ? ' · Uncommitted changes' : '') +
+                (change?.old ? ' · From ' + change.old : '')
+              }
               aria-expanded={item.directory ? open : undefined}
               onClick={() => (item.directory ? toggle(item.path) : select(item.path))}
             >
               {item.directory ? <ChevronRight className="file-arrow" /> : <span className="file-arrow" />}
               <Icon />
               <span className="truncate">{item.name}</span>
+              {(stats || change) && (
+                <span className="treeStats">
+                  {change && <small>{change.status === '??' ? 'U' : change.status}</small>}
+                  {change?.binary ? <small>Binary</small> : stats && <Stats items={stats} />}
+                </span>
+              )}
             </button>
             {open && item.directory && (
               <div className="file-subtree">
                 <Tree
                   cwd={cwd}
                   dir={item.path}
+                  expanded={expanded}
+                  toggle={toggle}
+                  changes={changes}
+                  versions={versions}
+                  ghost={ghost}
                   selected={selected}
                   select={select}
                   filter={filter}
@@ -128,14 +199,120 @@ function Preview({ file, text }: { file: string; text: string }) {
 }
 
 export function FileView(props: Props) {
-  // Immediately drop previews and expansion state when switching workspaces.
+  // Retain per-tab selections while hidden. Only the current workspace is watched.
   return <ProjectFiles key={props.cwd} {...props} />
 }
 
-function ProjectFiles({ cwd, attach, command, request }: Props) {
+function ProjectFiles({ cwd, attach, command, request, current, git, refreshGit }: Props) {
   const [revision, refresh] = useState(0)
   const [filter, setFilter] = useState('')
   const [selected, choose] = useState('')
+  const changes = useMemo(() => decorations(git), [git])
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const toggle = useCallback(
+    (path: string) =>
+      setExpanded((old) => {
+        const next = new Set(old)
+        if (!next.delete(path)) next.add(path)
+        return next
+      }),
+    [],
+  )
+  const [manual, manualOnly] = useState(false)
+  const [versions, bump] = useState(new Map<string, number>())
+  const [previewVersion, updatePreview] = useState(0)
+  const ids = useRef(new Map<string, string>())
+  const folders = useRef(expanded)
+  folders.current = expanded
+  const focus = useRef(selected)
+  focus.current = selected
+  useEffect(() => {
+    if (!current) return
+    const targets = [...expanded, selected].filter(Boolean).slice(-512)
+    let live = true
+    const tracked = ids.current
+    for (const key of tracked.keys()) if (!targets.includes(key)) tracked.delete(key)
+    const missing = targets.filter((p) => !tracked.has(p))
+    if (missing.length)
+      void window.base.fileIds(cwd, missing).then((rows) => {
+        if (live) for (const [path, id] of rows) tracked.set(path, id)
+      })
+    return () => {
+      live = false
+    }
+  }, [selected, expanded, current, cwd, revision])
+  useEffect(() => {
+    if (!current) return
+    let live = true,
+      queue = Promise.resolve()
+    async function apply({ paths, reset, failed }: FileBatch) {
+      if (!live) return
+      if (failed) {
+        manualOnly(true)
+        return
+      }
+      if (reset) {
+        refresh((n) => n + 1)
+        return
+      }
+      if (!paths.length) return
+      const tracked = ids.current
+      const touched = (path: string) => paths.some((p) => covers(path, p))
+      if ([...tracked.keys()].some(touched)) {
+        const candidates = new Map(await window.base.fileIds(cwd, paths))
+        if (!live) return
+        const moved = new Map<string, string>()
+        for (const [old, id] of tracked) {
+          if (!paths.includes(old)) continue
+          const same = candidates.get(old)
+          if (same) {
+            tracked.set(old, same)
+            continue
+          }
+          const newPath = [...candidates].find(([, value]) => value === id)?.[0]
+          if (newPath) moved.set(old, newPath)
+        }
+        if (moved.size) {
+          const relocate = (path: string) => {
+            for (const [from, to] of moved) if (covers(path, from)) return to + path.slice(from.length)
+            return path
+          }
+          ids.current = new Map([...tracked].map(([path, id]) => [relocate(path), id]))
+          setExpanded((old) => new Set([...old].map(relocate)))
+          choose(relocate)
+        }
+      }
+      if (touched(focus.current)) updatePreview((n) => n + 1)
+      bump((old) => {
+        const next = new Map([...old].filter(([key]) => !key || folders.current.has(key)))
+        for (const dir of new Set(paths.map(parentOf)))
+          if (!dir || folders.current.has(dir)) next.set(dir, (old.get(dir) || 0) + 1)
+        return next
+      })
+    }
+    const off = window.base.onFiles((batch) => {
+      if (batch.cwd === cwd)
+        queue = queue
+          .then(() => apply(batch))
+          .catch(() => {
+            if (live) manualOnly(true)
+          })
+    })
+    manualOnly(false)
+    void window.base
+      .watchFiles(cwd)
+      .then(() => {
+        if (live) refresh((n) => n + 1)
+      })
+      .catch(() => {
+        if (live) manualOnly(true)
+      })
+    return () => {
+      live = false
+      off()
+      void window.base.watchFiles(null)
+    }
+  }, [cwd, current])
   const [preview, show] = useState<FilePreview>()
   const [large, maximize] = useState(false)
   const [line, setLine] = useState<number>()
@@ -174,7 +351,7 @@ function ProjectFiles({ cwd, attach, command, request }: Props) {
     return () => {
       live = false
     }
-  }, [cwd, selected, revision])
+  }, [cwd, selected, revision, previewVersion])
   return (
     <div className="file-view">
       {!large && (
@@ -187,15 +364,27 @@ function ProjectFiles({ cwd, attach, command, request }: Props) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <button className="icon" title="Refresh files" onClick={() => refresh(revision + 1)}>
+          <button
+            className="icon"
+            title="Refresh files"
+            onClick={() => {
+              refresh(revision + 1)
+              refreshGit()
+            }}
+          >
             <RefreshCw />
           </button>
         </div>
       )}
+      {manual && <p>Live updates unavailable. Use Refresh files.</p>}
       <div className="file-tree" hidden={large} aria-label={basename(cwd)}>
         <Tree
           cwd={cwd}
           dir=""
+          versions={versions}
+          expanded={expanded}
+          toggle={toggle}
+          changes={changes}
           selected={selected}
           select={select}
           filter={filter.trim().toLowerCase()}

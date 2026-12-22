@@ -1,5 +1,5 @@
-import { shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
-import { join,relative,dirname } from 'node:path'
+import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
+import { join, relative, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -10,7 +10,7 @@ import { listSessions, getSessionInfo } from '@anthropic-ai/claude-agent-sdk'
 import { Engine, detect, inspectModels } from './engine'
 import { Images } from './images'
 import { catalog } from './catalog'
-import { describe, listFiles, previewFile } from './files'
+import { watchProject, fileIds, projectPaths, describe, listFiles, previewFile } from './files'
 import { TerminalService } from './terminal'
 import { PreviewBrowser, validate } from './browser'
 import { pet } from './pet-source'
@@ -173,12 +173,22 @@ function theme() {
     height: 46,
   })
 }
-const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
+let disposeFiles: (() => void) | undefined
+const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser'> = {
   catalog: (cwd, effort) =>
     catalog(
       cwd ? root(cwd) : '',
       effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) ? inspectModels : undefined,
     ),
+  watchFiles: async (cwd) => {
+    disposeFiles?.()
+    disposeFiles = cwd
+      ? watchProject(root(cwd), (e) => {
+          if (!win.isDestroyed()) win.webContents.send('files', e)
+        })
+      : undefined
+  },
+  fileIds: (cwd, paths) => fileIds(root(cwd), projectPaths(paths)),
   listFiles: (cwd, path) => listFiles(root(cwd), text(path, 32768)),
   previewFile: (cwd, path) => previewFile(root(cwd), text(path, 32768)),
   async browserBounds(b) {
@@ -226,20 +236,31 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     grant = { cwd, id }
     return true
   },
-  async pet(choose){
-   const config=join(app.getPath('userData'),'pet-location.txt')
-   if(choose===true){
-    const out=await dialog.showOpenDialog(win,{title:'Choose Claude Pet • clawd-pet/hooks/sprites.ts',filters:[{name:'Claude Pet sprite data',extensions:['ts']}],properties:['openFile']})
-    if(out.canceled)return null
-    const file=out.filePaths[0]
-    check(/^[a-z]:[\\/]/i.test(file),'Choose a local file.')
-    const data=await pet(file)
-    check(data,'The file does not match the supported Claude Pet version. See docs/CLAWD.md.')
-    writeFileSync(config,file)
-    return data
-   }
-   const chosen=await readFile(config,'utf8').catch(()=>'')
-   return (/^[a-z]:[\\/]/i.test(chosen)?await pet(chosen):null)??await pet()??await pet(join(dirname(process.execPath),'claude-pet','clawd-pet','hooks','sprites.ts'))
+  async pet(choose) {
+    const config = join(app.getPath('userData'), 'pet-location.txt')
+    if (choose === true) {
+      const out = await dialog.showOpenDialog(win, {
+        title: 'Choose Claude Pet • clawd-pet/hooks/sprites.ts',
+        filters: [{ name: 'Claude Pet sprite data', extensions: ['ts'] }],
+        properties: ['openFile'],
+      })
+      if (out.canceled) return null
+      const file = out.filePaths[0]
+      check(/^[a-z]:[\\/]/i.test(file), 'Choose a local file.')
+      const data = await pet(file)
+      check(data, 'The file does not match the supported Claude Pet version. See docs/CLAWD.md.')
+      writeFileSync(config, file)
+      return data
+    }
+    const chosen = await readFile(config, 'utf8').catch(() => '')
+    return (
+      (/^[a-z]:[\\/]/i.test(chosen) ? await pet(chosen) : null) ??
+      (await pet()) ??
+      (await pet(join(dirname(process.execPath), 'claude-pet', 'clawd-pet', 'hooks', 'sprites.ts')))
+    )
+  },
+  async copyText(value) {
+    await clipboard.writeText(text(value, 8 * 1024 * 1024))
   },
   async diagnostics() {
     const metrics = app.getAppMetrics()
@@ -375,7 +396,7 @@ const api: Omit<API, 'onEvent' | 'onTerminal' | 'onBrowser'> = {
     check(action === 'default')
     if (await shell.openPath(f.absolute)) throw Error('No associated app.')
   },
-  git: (cwd, branch) => review.overview(root(cwd), branch),
+  git: (cwd, branch, paths) => review.overview(root(cwd), branch, paths && projectPaths(paths)),
   diff: (cwd, file, base, old) => ws.diff(root(cwd), text(file, 32768), base, old),
   async edit(cwd, file) {
     await editor(await ws.resolveFile(root(cwd), text(file, 32768)))
@@ -535,6 +556,14 @@ else {
         devTools: !app.isPackaged,
       },
     })
+    win.webContents.on('did-start-loading', () => disposeFiles?.())
+    win.on('closed', () => disposeFiles?.())
+    const reportVisibility = () => win.webContents.send('visibility', win.isVisible() && !win.isMinimized())
+    win.on('minimize', () => win.webContents.send('visibility', false))
+    win.on('hide', () => win.webContents.send('visibility', false))
+    win.on('show', reportVisibility)
+    win.on('restore', () => win.webContents.send('visibility', true))
+    win.webContents.on('did-finish-load', reportVisibility)
     browser = new PreviewBrowser(win)
     win.on('close', () => browser.close())
     theme()

@@ -18,12 +18,15 @@ export type Chat = {
   draft: string
   photos: Photo[]
   staging: number
-  sent?: { photos: Photo[]; draft: string; files: string[] }
+  quote?: { text: string; message: string }
+  sent?: { quote?: Chat['quote']; photos: Photo[]; draft: string; files: string[] }
   files: string[]
   more?: boolean
   offset: number
   info?: Extract<RunEvent, { type: 'init' }>
   turn?: { started: number; tool?: { id?: string; at: number; name: string; file: string } }
+  windowUsage?: Usage
+  compact?: Usage['compact']
   usage?: Usage
   total?: Usage
   review?: import('./shared').Git
@@ -109,8 +112,12 @@ export function receive(c: Chat, e: RunEvent) {
       if (c.partial) c.entries.push({ kind: 'assistant', text: c.partial, ultra: c.confirmedUltra })
       c.partial = ''
       c.approvals = []
+      const input = c.entries.findLast((row) => row.kind === 'user' && !row.parent)
+      if (input) input.end = { status: e.status, duration: e.usage?.duration }
       c.status = e.status
       c.usage = e.usage
+      c.windowUsage = e.usage?.context != null ? e.usage : undefined
+      if (e.usage?.compact) c.compact = e.usage.compact
       if (e.usage) c.total = addUsage(c.total, e.usage)
       if (e.error) c.entries.push({ kind: 'error', text: e.error })
       if (e.status === 'stopped')

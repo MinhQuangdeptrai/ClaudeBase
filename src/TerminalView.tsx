@@ -30,7 +30,7 @@ function Session({ cwd, visible, onClose, claude = false, command }: Props) {
   const api = window.base
   function copy() {
     const data = term.current?.getSelection()
-    if (data) void navigator.clipboard.writeText(data).catch(() => warn('Unable to copy the selection.'))
+    if (data) void window.base.copyText(data).catch(() => warn('Unable to copy the selection.'))
   }
   useEffect(() => {
     if (visible) mount(true)

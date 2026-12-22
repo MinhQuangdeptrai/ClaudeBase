@@ -182,11 +182,11 @@ const status = [
   '--untracked-files=all',
   '--ignore-submodules=all',
 ]
-export async function git(cwd: string): Promise<Git> {
+export async function git(cwd: string, paths = ['.']): Promise<Git> {
   try {
     // Porcelain v1 -z returns repository-relative paths even in a subdirectory.
     const [output, prefix] = await Promise.all([
-      runGit(cwd, ...status, '-b', '--', '.'),
+      runGit(cwd, ...status, '-b', '--', ...paths),
       runGit(cwd, 'rev-parse', '--show-prefix'),
     ])
     const base = prefix.replace(/\r?\n$/, '')

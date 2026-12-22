@@ -26,6 +26,7 @@ test(
     let reject = false
     let write: string | undefined
     const calls: string[] = []
+    const paths: string[] = []
     const png = await sharp({
       create: { width: 80, height: 48, channels: 3, background: '#912ef0' },
     })
@@ -34,6 +35,7 @@ test(
     const image = { media_type: 'image/png' as const, data: png.toString('base64') }
     let forwardedImage: unknown
     const server = createServer(async (req, res) => {
+      paths.push(req.url?.split('?')[0] || '')
       if (!req.url?.startsWith('/v1/messages')) {
         res.writeHead(404).end()
         return
@@ -142,6 +144,13 @@ test(
     }
     write = join(cwd, 'allowed.txt')
     const first = await run('fixture-one はじめまして', false, true)
+    const report = first.find((e) => e.type === 'end')
+    assert(report?.type === 'end' && report.usage?.breakdown?.some((row) => row.kind === 'used'))
+    assert(report.usage?.limit && report.usage.context != null)
+    t.diagnostic(
+      'CLI context ' + report.usage.context + '/' + report.usage.limit + ' · requests ' + paths.join(', '),
+    )
+    assert.equal(paths.filter((p) => p.startsWith('/v1/messages')).length, 2)
     assert.deepEqual(forwardedImage, { type: 'base64', ...image })
     assert(!JSON.stringify(first).includes(image.data), 'Image bytes must stay out of activity events')
     assert(first.some((e) => e.type === 'approval'))

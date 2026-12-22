@@ -1,8 +1,8 @@
 import { Worker } from 'node:worker_threads'
 import type { Git } from './shared'
-function job(cwd: string, review: 'turn' | 'branch' | 'status') {
+function job(cwd: string, review: 'turn' | 'branch' | 'status', paths?: string[]) {
   const worker = new Worker(new URL('./review-worker.mjs', import.meta.url), {
-    workerData: { cwd, review },
+    workerData: { cwd, review, paths },
     execArgv: [],
     resourceLimits: { maxOldGenerationSizeMb: 128 },
   })
@@ -31,8 +31,8 @@ function job(cwd: string, review: 'turn' | 'branch' | 'status') {
     },
   }
 }
-export function overview(cwd: string, branch = false) {
-  return job(cwd, branch ? 'branch' : 'status').result
+export function overview(cwd: string, branch = false, paths?: string[]) {
+  return job(cwd, branch ? 'branch' : 'status', paths).result
 }
 const turns = new Map<string, ReturnType<typeof job>>()
 export function track(cwd: string, id: string) {

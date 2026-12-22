@@ -1,4 +1,5 @@
-import { memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
+import math from 'remark-math'
+import { lazy, Suspense, memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
 import type { AgentInfo } from './shared'
 import { Pet } from './Clawd'
 import { Fragment, Children } from 'react'
@@ -27,14 +28,14 @@ import {
 } from 'lucide-react'
 import type { Entry, Approval } from './shared'
 import { basename } from './state'
-export function CopyText({value,label='Copy'}:{value:string;label?:string}) {
+export function CopyText({ value, label = 'Copy' }: { value: string; label?: string }) {
   const [ok, set] = useState(false)
   return (
     <button
       className="icon"
       title={ok ? 'Copied' : label}
       onClick={async () => {
-        await navigator.clipboard.writeText(value)
+        await window.base.copyText(value)
         set(true)
         setTimeout(() => set(false), 1300)
       }}
@@ -43,10 +44,17 @@ export function CopyText({value,label='Copy'}:{value:string;label?:string}) {
     </button>
   )
 }
-function Code({ children }: { children?: ReactNode }) {
+const Formula = lazy(() => import('./Formula'))
+function Code({ children, source }: { children?: ReactNode; source?: string }) {
   const props: any = isValidElement<any>(children) ? children.props : {}
   const lang = (props.className || '').replace('language-', '')
   const code = String(props.children ?? '').replace(/\n$/, '')
+  if (source && props.className?.includes('math-display'))
+    return (
+      <Suspense fallback={<pre>{source}</pre>}>
+        <Formula tex={code} source={source} block />
+      </Suspense>
+    )
   // Only highlight.js escaped output is inserted. Markdown HTML remains disabled.
   let html = ''
   if (lang && code.length < 32000 && hljs.getLanguage(lang))
@@ -70,14 +78,28 @@ const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }
     <div className="prose">
       <Markdown
         urlTransform={(url) => (/^(?:https?:|[a-z]:[\\/])|^(?![a-z][a-z\d+.-]*:|\/\/)/i.test(url) ? url : '')}
-        remarkPlugins={[gfm]}
+        remarkPlugins={value.includes('$') ? [gfm, math] : [gfm]}
         skipHtml
         components={{
-          pre: Code,
+          pre: ({ node, children }) => (
+            <Code source={value.slice(node?.position?.start.offset, node?.position?.end.offset)}>
+              {children}
+            </Code>
+          ),
           p: ({ children }) => <p>{decorate(children)}</p>,
           li: ({ children }) => <li>{decorate(children)}</li>,
           td: ({ children }) => <td>{decorate(children)}</td>,
-          code: ({ children }) => <code>{decorate(children)}</code>,
+          code: ({ children, className, node }) => {
+            if (className?.includes('math-inline')) {
+              const source = value.slice(node?.position?.start.offset, node?.position?.end.offset)
+              return (
+                <Suspense fallback={source}>
+                  <Formula tex={String(children)} source={source} />
+                </Suspense>
+              )
+            }
+            return <code>{decorate(children)}</code>
+          },
           blockquote: ({ children, node }) => {
             const prefix = (node?.children.find((x: any) => x.tagName === 'p') as any)?.children?.[0]?.value
             return (
@@ -260,7 +282,7 @@ function Activity({
       {expanded && (
         <div className="details">
           <header>
-            {e.tool || e.toolId} {elapsed && ' · ' + elapsed}
+            {[e.tool, e.toolId].filter(Boolean).join(' · ')} {elapsed && ' · ' + elapsed}
             <CopyText value={e.text} />
           </header>
           {file && <FileLink path={file} />}
@@ -292,7 +314,15 @@ const Row = memo(function Row({
   running,
   superMode,
   turn,
-}: Location & { e: Entry; result?: Entry; running?: boolean; superMode?: boolean; turn?: Git }) {
+  footer,
+}: Location & {
+  footer?: string
+  e: Entry
+  result?: Entry
+  running?: boolean
+  superMode?: boolean
+  turn?: Git
+}) {
   if (e.kind === 'user')
     return (
       <div className="user">
@@ -312,13 +342,16 @@ const Row = memo(function Row({
     )
   if (e.kind === 'assistant')
     return (
-      <article data-message={e.messageId||rowKey(e)}>
+      <article data-message={e.messageId || rowKey(e)}>
         {/[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
           <TerminalText text={e.text} />
         ) : (
           <Prose value={e.text} cwd={cwd} />
         )}
-        <div className="replyActions"><CopyText value={e.text} label="Copy response"/></div>
+        <div className="replyActions">
+          {footer && <span className="usage">{footer}</span>}
+          <CopyText value={e.text} label="Copy response" />
+        </div>
       </article>
     )
   if (e.kind === 'error' || e.kind === 'notice')
@@ -394,6 +427,92 @@ function rowKey(e: Entry) {
   if (!keys.has(e)) keys.set(e, ++sequence)
   return keys.get(e)
 }
+const opened = new WeakSet<Entry>()
+function elapsed(ms: number) {
+  if (ms < 60000) return (ms / 1000).toFixed(1) + ' s'
+  const secs = Math.floor(ms / 1000)
+  return Math.floor(secs / 60) + 'm ' + (secs % 60) + 's'
+}
+function TurnRows({
+  rows,
+  results,
+  tools,
+  agents,
+  running,
+  superMode,
+  turn,
+  ...location
+}: Location & {
+  rows: Entry[]
+  results: Map<string | undefined, Entry>
+  tools: Set<string | undefined>
+  agents?: AgentInfo[]
+  running: boolean
+  superMode?: boolean
+  turn?: Git
+}) {
+  const first = rows[0]
+  const end = first.end
+  const [expanded, expand] = useState(() => opened.has(first))
+  const reply = (e: Entry) => e.kind === 'assistant' && !e.parent
+  const trace = (e: Entry) =>
+    e !== first && !reply(e) && e.kind !== 'error' && (e.kind !== 'notice' || e.progress === true)
+  const activity = !!agents?.length || rows.some(trace)
+  const collapsible = (!!end || first.archived) && activity
+  const folded = collapsible && !expanded
+  const errors = rows.filter((e) => e.kind === 'result' && e.failed).length
+  const lastReply = rows.findLast(reply)
+  const duration = end?.duration == null ? '' : elapsed(end.duration)
+  const status = end?.status === 'done' ? 'Complete' : end?.status === 'failed' ? 'Failed' : 'Stopped'
+  const footer = end ? [status, !activity && duration].filter(Boolean).join(' · ') : undefined
+  const title = !end
+    ? 'Activity'
+    : end.status === 'done'
+      ? duration
+        ? 'Worked for ' + duration
+        : 'Activity'
+      : [status, duration].filter(Boolean).join(' · ')
+  return (
+    <>
+      {rows.map((e, i) => (
+        <Fragment key={rowKey(e)}>
+          {!(folded && trace(e)) && !(e.kind === 'result' && e.toolId && tools.has(e.toolId)) && (
+            <Row
+              {...location}
+              e={e}
+              running={running && (e.kind !== 'assistant' || i === rows.length - 1)}
+              superMode={superMode}
+              turn={turn}
+              result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
+              footer={lastReply === e ? footer : undefined}
+            />
+          )}
+          {i === 0 && collapsible && (
+            <button
+              className="trace"
+              aria-expanded={expanded}
+              onClick={() => {
+                if (expanded) opened.delete(first)
+                else opened.add(first)
+                expand(!expanded)
+              }}
+            >
+              {title}{' '}
+              {!!errors && (
+                <span className="red">
+                  {errors} tool {errors === 1 ? 'error' : 'errors'}
+                </span>
+              )}
+              <ChevronRight />
+            </button>
+          )}
+          {i === 0 && !folded && agents && <Team agents={agents} running={running} rows={rows} />}
+        </Fragment>
+      ))}
+      {!lastReply && footer && <div className="usage">{footer}</div>}
+    </>
+  )
+}
 export const Messages = memo(function Messages({
   rows,
   running,
@@ -406,6 +525,7 @@ export const Messages = memo(function Messages({
 }: Location & {
   rows: Entry[]
   agents?: AgentInfo[]
+  status: string
   count: number
   running: boolean
   superMode?: boolean
@@ -423,23 +543,29 @@ export const Messages = memo(function Messages({
         : rows.slice(0, i).findLast((r) => r.kind === 'user')
     if (user) teams.set(user, [...(teams.get(user) || []), agent])
   }
-  return rows.map((e, i) =>
-    e.kind === 'result' && tools.has(e.toolId) ? null : (
-      <Fragment key={rowKey(e)}>
-        <Row
-          e={e}
-          running={i > last && running && (e.kind !== 'assistant' || i === rows.length - 1)}
-          superMode={i > last ? superMode : undefined}
-          turn={i > last ? turn : undefined}
-          cwd={cwd}
-          session={session}
-          zoom={zoom}
-          result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
-        />
-        {teams.has(e) && <Team agents={teams.get(e)!} running={running} rows={rows} />}
-      </Fragment>
-    ),
-  )
+  const groups: Entry[][] = []
+  for (const e of rows) {
+    if (!groups.length || (e.kind === 'user' && !e.parent)) groups.push([])
+    groups.at(-1)!.push(e)
+  }
+  return groups.map((group) => {
+    const current = group[0] === rows[last]
+    return (
+      <TurnRows
+        key={rowKey(group[0])}
+        rows={group}
+        results={results}
+        tools={tools}
+        agents={teams.get(group[0])}
+        running={current && running}
+        superMode={current ? superMode : undefined}
+        turn={current ? turn : undefined}
+        cwd={cwd}
+        session={session}
+        zoom={zoom}
+      />
+    )
+  })
 })
 export function Approve({ a, id }: { a: Approval; id: string }) {
   const [answers, set] = useState<Record<string, string>>({})

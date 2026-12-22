@@ -44,7 +44,8 @@ export interface API {
   terminalResize(id: string, cols: number, rows: number): Promise<void>
   terminalClose(id: string): Promise<void>
   onTerminal(cb: (e: TerminalEvent) => void): () => void
-  pet(choose?:boolean): Promise<import('./pet-source').Library | null>
+  pet(choose?: boolean): Promise<import('./pet-source').Library | null>
+  copyText(value: string): Promise<void>
   diagnostics(): Promise<{ cpu: number; memory: number; processes: number }>
   prefs(): Promise<Prefs>
   info(): Promise<Detection & { gateway: string }>
@@ -57,7 +58,11 @@ export interface API {
   history(path: string, id: string, offset: number): Promise<History>
   picture(path: string, id: string, message: string, index: number): Promise<string>
   rename(path: string, id: string, title: string): Promise<void>
-  git(path: string, branch?: boolean): Promise<Git>
+  watchFiles(cwd: string | null): Promise<void>
+  fileIds(cwd: string, paths: string[]): Promise<[string, string][]>
+  onVisible(cb: (visible: boolean) => void): () => void
+  onFiles(cb: (batch: import('./shared').FileBatch) => void): () => void
+  git(path: string, branch?: boolean, paths?: string[]): Promise<Git>
   diff(path: string, file: string, base?: string, old?: string): Promise<string>
   edit(path: string, file: string): Promise<void>
   config(path: string, scope: 'user' | 'project' | 'local' | 'instructions' | 'mcp'): Promise<void>

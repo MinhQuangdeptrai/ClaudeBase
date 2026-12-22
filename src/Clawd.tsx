@@ -5,9 +5,12 @@ import type { Library, Sprite } from './pet-source'
 import type { Chat } from './state'
 export const Motion = createContext(true)
 let source: Promise<Library | null> | undefined
-export async function locatePet(){
- const data=await window.base.pet(true)
- if(data){source=Promise.resolve(data);window.dispatchEvent(new Event('pet-ready'))}
+export async function locatePet() {
+  const data = await window.base.pet(true)
+  if (data) {
+    source = Promise.resolve(data)
+    window.dispatchEvent(new Event('pet-ready'))
+  }
 }
 const cache = new WeakMap<Sprite, Uint8Array[]>()
 export function decode(t: Sprite) {
@@ -79,8 +82,8 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   const ref = useRef<HTMLCanvasElement>(null)
   const [lib, set] = useState<Library | null>()
   const [caption, say] = useState('')
-  const animate=useContext(Motion)
-  const lane=useRef({x:-1,dir:-1})
+  const animate = useContext(Motion)
+  const lane = useRef({ x: -1, dir: -1 })
   const [purple, recolor] = useState(superMode)
   const last = useRef(superMode)
   const phaseRef = useRef<Phase>(phase)
@@ -92,14 +95,22 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
   const recent = useRef(0)
   useEffect(() => {
     let live = true
-    const load=()=>void (source??=window.base.pet().catch(()=>null)).then(data=>{
-      if(live){set(data);onAvailable?.(!!data)}
-      if(!data)source=undefined
-    })
+    const load = () =>
+      void (source ??= window.base.pet().catch(() => null)).then((data) => {
+        if (live) {
+          set(data)
+          onAvailable?.(!!data)
+        }
+        if (!data) source = undefined
+      })
     load()
-    window.addEventListener('pet-ready',load)
-    return()=>{live=false;window.removeEventListener('pet-ready',load);clearTimeout(timeout.current)}
-  },[])
+    window.addEventListener('pet-ready', load)
+    return () => {
+      live = false
+      window.removeEventListener('pet-ready', load)
+      clearTimeout(timeout.current)
+    }
+  }, [])
   useEffect(() => {
     const node = ref.current
     if (!node || !lib || !animate || !large || last.current === superMode) {
@@ -137,45 +148,68 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       ctx = node.getContext('2d')!
     let timer: number,
       draw = () => {}
-    const host=large?node.parentElement!:null
-    const pos=lane.current
-    const idleMode=large&&['idle','done','failed','stopped'].includes(phase)
-    let max=0,walk:Animation|undefined
-    const stopWalk=()=>{
-      if(!host||!walk)return
-      pos.x=host.getBoundingClientRect().left-host.parentElement!.getBoundingClientRect().left-host.parentElement!.clientLeft
-      walk.onfinish=null;walk.cancel();walk=undefined
+    // Cache only the active clip. Switching palette updates the same frame.
+    const host = large ? node.parentElement! : null
+    const track = host?.parentElement
+    const pos = lane.current
+    const idleMode = large && ['idle', 'done', 'failed', 'stopped'].includes(phase)
+    let max = 0,
+      walk: Animation | undefined,
+      cycle: Animation | undefined
+    const stopWalk = () => {
+      if (cycle) {
+        cycle.cancel()
+        cycle = undefined
+        node.style.backgroundImage = ''
+        node.style.backgroundSize = ''
+      }
+      if (!host || !walk) return
+      if (track && host.isConnected)
+        pos.x = host.getBoundingClientRect().left - track.getBoundingClientRect().left - track.clientLeft
+      walk.onfinish = null
+      walk.cancel()
+      walk = undefined
       place()
     }
-    function place(){
-      if(!host)return
-      max=Math.max(0,host.parentElement!.clientWidth-host.offsetWidth)
-      pos.x=Math.max(0,Math.min(max,pos.x<0?max:pos.x))
-      host.style.transform='translateX('+pos.x+'px)'
+    function place() {
+      if (!host || !track) return
+      max = Math.max(0, track.clientWidth - host.offsetWidth)
+      pos.x = Math.max(0, Math.min(max, pos.x < 0 ? max : pos.x))
+      host.style.transform = 'translateX(' + pos.x + 'px)'
     }
     place()
-    const resize=new ResizeObserver(()=>{
-      const moving=!!walk
-      stopWalk();place()
-      if(moving)play('walk')
+    const resize = new ResizeObserver(() => {
+      if (track && host && max === Math.max(0, track.clientWidth - host.offsetWidth)) return
+      const moving = !!walk
+      stopWalk()
+      place()
+      if (moving) play('walk')
     })
-    if(host)resize.observe(host.parentElement!)
+    if (track) resize.observe(track)
     const previous = phaseRef.current
     phaseRef.current = phase
     function play(name: string) {
       clearTimeout(timer)
       stopWalk()
-      if(name==='walk'&&host&&max>0){
-        if(pos.x<1)pos.dir=1
-        else if(pos.x>max-1)pos.dir=-1
-        const end=pos.dir>0?max:0
-        node.style.scale=pos.dir+' 1'
-        walk=host.animate([{transform:host.style.transform},{transform:'translateX('+end+'px)'}],{duration:Math.max(200,Math.abs(pos.x-end)*15),fill:'forwards'})
-        walk.onfinish=()=>{
-          stopWalk();pos.x=end;pos.dir*=-1;place()
-          play(Math.random()<.6?'stand':choose(idle))
+      if (name === 'walk' && host && max > 0) {
+        if (pos.x < 1) pos.dir = 1
+        else if (pos.x > max - 1) pos.dir = -1
+        const end = pos.dir > 0 ? max : 0
+        node.style.scale = pos.dir + ' 1'
+        const fps = lib!.clips.walk.fps
+        const steps = Math.max(4, Math.round(Math.abs(pos.x - end) * 0.015 * fps))
+        walk = host.animate(
+          [{ transform: host.style.transform }, { transform: 'translateX(' + end + 'px)' }],
+          { duration: (steps * 1000) / fps, easing: 'steps(' + steps + ')', fill: 'forwards' },
+        )
+        walk.onfinish = () => {
+          stopWalk()
+          pos.x = end
+          pos.dir *= -1
+          place()
+          play(Math.random() < 0.6 ? 'stand' : choose(idle))
         }
-      }else node.style.scale='1'
+      } else node.style.scale = '1'
       const clip =
         name === 'stand'
           ? { sp: 'Swaying', start: 0, end: 0, fps: 1 }
@@ -184,28 +218,71 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
         frames = decode(sprite)
       const end = name === 'laptop' ? 33 : name === 'desktop' ? 75 : (clip.end ?? frames.length - 1)
       let n = clip.start
+      const painted = new Map<number, ImageData>()
+      let tone = colors.current.purple
       node.dataset.clip = name
-      draw = () => {
+      const raster = (n: number) => {
+        if (tone !== colors.current.purple) {
+          tone = colors.current.purple
+          painted.clear()
+        }
+        let bitmap = painted.get(n)
+        if (!bitmap) {
+          bitmap = ctx.createImageData(48, 40)
+          const pal = palette(sprite, tone, colors.current.color).map((hex) => parseInt(hex.slice(1), 16))
+          const pixels = bitmap.data
+          frames[n].forEach((p, i) => {
+            if (p === 255) return
+            const rgb = pal[p]
+            pixels[i * 4] = rgb >> 16
+            pixels[i * 4 + 1] = (rgb >> 8) & 255
+            pixels[i * 4 + 2] = rgb & 255
+            pixels[i * 4 + 3] = 255
+          })
+          painted.set(n, bitmap)
+        }
+        return bitmap
+      }
+      // Let Chromium repeat the original walking strip on the same clock
+      // as the translation. No recurring JavaScript callback while walking.
+      if (name === 'walk' && walk) {
+        const count = end - clip.start + 1
+        const strip = document.createElement('canvas')
+        strip.width = count * 48
+        strip.height = 40
+        const pixels = strip.getContext('2d')!
+        draw = () => {
+          for (let i = 0; i < count; i++) pixels.putImageData(raster(clip.start + i), i * 48, 0)
+          node.style.backgroundImage = 'url(' + strip.toDataURL() + ')'
+          node.style.backgroundSize = count * 100 + '% 100%'
+        }
         ctx.clearRect(0, 0, 48, 40)
-        const pal = palette(sprite, colors.current.purple, colors.current.color)
-        frames[n].forEach((p, i) => {
-          if (p !== 255) {
-            ctx.fillStyle = pal[p]
-            ctx.fillRect(i % 48, Math.floor(i / 48), 1, 1)
-          }
-        })
+        delete node.dataset.frame
+        draw()
+        cycle = node.animate(
+          [{ backgroundPositionX: '0px' }, { backgroundPositionX: -count * node.clientWidth + 'px' }],
+          { duration: (count * 1000) / clip.fps, easing: 'steps(' + count + ')', iterations: Infinity },
+        )
+        return
+      }
+      draw = () => {
+        ctx.putImageData(raster(n), 0, 0)
         node.dataset.frame = String(n)
       }
       const step = () => {
         draw()
         if (!animate || phase === 'static') return
         if (name === 'stand') {
-          if(idleMode||phase==='waiting')timer=window.setTimeout(()=>play(phase==='waiting'?'wave':'walk'),phase==='waiting'?7000:900+Math.random()*1300)
+          if (idleMode || phase === 'waiting')
+            timer = window.setTimeout(
+              () => play(phase === 'waiting' ? 'wave' : 'walk'),
+              phase === 'waiting' ? 7000 : 900 + Math.random() * 1300,
+            )
           return
         }
         timer = window.setTimeout(() => {
           if (n < end) n++
-          else if ((name==='walk'&&walk)||(name === 'laptop' && phase === 'working')) n = clip.start
+          else if (name === 'laptop' && phase === 'working') n = clip.start
           else {
             play(
               name === 'laptopOut' && phase === 'done'
@@ -235,9 +312,16 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
                 : phase === 'failed'
                   ? 'disappointed'
                   : 'stand'
-              : idleMode?'walk':'stand',
+              : idleMode
+                ? 'walk'
+                : 'stand',
     )
-    return ()=>{resize.disconnect();clearTimeout(timer);stopWalk();actions.current={play:()=>{},paint:()=>{}}}
+    return () => {
+      resize.disconnect()
+      clearTimeout(timer)
+      stopWalk()
+      actions.current = { play: () => {}, paint: () => {} }
+    }
   }, [lib, phase, animate, large])
   useEffect(() => {
     if (!animate || !beat || phase !== 'working') return
@@ -262,7 +346,16 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       ),
     )
   }, [beat])
-  if(!lib)return large&&lib===null?<button className="petMissing" title="Local Claude Pet sprites.ts missing or incompatible. Choose a supported copy." onClick={locatePet}>Claude Pet unavailable · Locate file</button>:null
+  if (!lib)
+    return large && lib === null ? (
+      <button
+        className="petMissing"
+        title="Local Claude Pet sprites.ts missing or incompatible. Choose a supported copy."
+        onClick={locatePet}
+      >
+        Claude Pet unavailable · Locate file
+      </button>
+    ) : null
   const pet = (
     <canvas
       width={48}

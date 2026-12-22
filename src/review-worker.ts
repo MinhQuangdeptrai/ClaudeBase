@@ -38,13 +38,13 @@ function lines(bytes: Buffer) {
   if (bytes.includes(0) || !isUtf8(bytes)) return
   return bytes.toString().replaceAll('\r\n', '\n')
 }
-export async function overview(cwd: string) {
-  const g = await git(cwd)
+export async function overview(cwd: string, paths = ['.']) {
+  const g = await git(cwd, paths)
   if (!g.changes.length) return g
   try {
     const commit = await head(cwd)
     const values = stats(
-      await runGit(cwd, ...flags, '-M', '--numstat', '-z', commit || '--cached', '--', '.'),
+      await runGit(cwd, ...flags, '-M', '--numstat', '-z', commit || '--cached', '--', ...paths),
     )
     for (const [path, stat] of values) {
       if (
@@ -68,7 +68,7 @@ export async function overview(cwd: string) {
           change.plus = text ? text.split('\n').length - Number(text.endsWith('\n')) : 0
           change.minus = 0
         }
-      } else Object.assign(change, values.get(change.path) ?? (commit ? { plus: 0, minus: 0 } : {}))
+      } else Object.assign(change, values.get(change.path) ?? {})
     }
   } catch {
     g.note = 'Some line counts unavailable.'
@@ -231,7 +231,7 @@ if (parentPort && workerData?.review) {
       })
       .catch(unavailable)
   else
-    (review === 'branch' ? branch(cwd) : overview(cwd))
+    (review === 'branch' ? branch(cwd) : overview(cwd, workerData.paths))
       .then((value) => parentPort!.postMessage(value))
       .catch(unavailable)
 }

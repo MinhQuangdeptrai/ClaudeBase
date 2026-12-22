@@ -5,7 +5,8 @@ import sharp from 'sharp'
 import pngToIco from 'png-to-ico'
 await mkdir('dist', { recursive: true })
 for (const name of await readdir('dist')) {
-  if (/^(?:buddy-worker|(?:TerminalView|chunk)-[A-Z0-9]{8})\.js$/.test(name)) await unlink('dist/' + name)
+  if (/^(?:buddy-worker|(?:TerminalView|Formula|chunk)-[A-Z0-9]{8})\.js$/.test(name))
+    await unlink('dist/' + name)
 }
 const svg = await readFile('src/mark.svg', 'utf8')
 const icon =
