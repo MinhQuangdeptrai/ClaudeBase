@@ -1,0 +1,31 @@
+# Delivery plan and investigation
+
+1. [x] Extract Hermes locally, inspect CLI help, settings sources and official protocol support. Establish contracts and a reproducible dependency lock.
+2. [ ] Execution. Confirm the installed executable receives a prompt, streams structured events and resumes its ID. Exercise approval, denial, cancellation and process cleanup.
+3. [ ] Workspaces. Read native sessions by project, page older messages, rename and search, inspect actual Git state and bound file access. Exercise real repositories and Unicode paths.
+4. [ ] Desktop. Exercise trust, new and existing chats, Markdown, activities, permissions, switching and settings through the sandboxed renderer. Check dark/light and compact layouts.
+5. [ ] Delivery. Build a self-contained Windows x64 application directory and ZIP, test the packaged executable, measure load and restart, record results and remaining gaps.
+
+## Reference review
+
+The supplied hermes-agent-main snapshot (MIT, Nous Research) is extracted under .reference, excluded from Git and builds. No Hermes code is shipped.
+
+- apps/desktop/electron/git-ipc.ts and src/api/sessions.ts split UI requests from privileged services. Keep Electron, isolated renderer and typed calls. Avoid the HTTP gateway, RPC rebinding, remote identities and Python runtime for a single-machine CLI.
+- tui_gateway/session_lifecycle.py, prompt_turn.py and session_registry.py gate submissions with active ownership and generation checks. A single app instance, workspace reservations and live native session checks suit local execution. Allow independent projects in parallel.
+- stream_segments.py identifies interim text and seals each segment. In a single ordered local stream use a transient buffer and replace with the authoritative message. tool_progress.py separates readable summaries and bounded, redacted details. Preserve tool IDs and parent links.
+- server_requests.py correlates approvals and handles a lost transport as a refusal. Bind choices to one session and one pending ID. session_reaper.py budgets exit cleanup. Windows process ownership should survive even a renderer failure.
+- hermes_state.py is a compatibility facade over persistence. Use Claude’s own persistence facade instead. session_history.py adapts stored content to the view. Avoid the cross-window synchronization complexity in composer-draft-stash.ts by keeping unsent drafts in memory only.
+- methods_config.py, agent_callbacks.py and hermes_logging.py isolate display settings, extension events and redaction. Keep configuration in Claude, expose observed capabilities, avoid durable event logs and do not clone the plugin system.
+
+## Decisions
+
+Electron and TypeScript allow the official SDK, native dialogs, secure IPC and a tested Markdown renderer in one runtime. Higher baseline memory than a system webview is the tradeoff. No local HTTP server. The CLI is installed independently. Local claude.exe 2.1.355 supports print/stream-json input and output, partial messages, session-id, resume, permission prompts and manual/plan/acceptEdits modes. Print skips directory trust, so gate projects in the host. The TypeScript Agent SDK supplies the structured duplex protocol, canUseTool, native history and executable override. Use one bounded lifetime per submitted turn with native resume across turns, avoiding idle CLI workers. An independent native console covers interactive-only commands. Inherit the configured Anthropic endpoint and authentication, including Vilao. Do not copy secrets into preferences.
+
+Official references
+- https://code.claude.com/docs/en/cli-reference
+- https://code.claude.com/docs/en/agent-sdk/typescript
+- https://code.claude.com/docs/en/agent-sdk/user-input
+- https://platform.claude.com/cookbook/claude-agent-sdk-05-building-a-session-browser
+- https://code.claude.com/docs/en/llm-gateway
+- https://www.electronjs.org/docs/latest/tutorial/security
+
