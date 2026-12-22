@@ -209,6 +209,7 @@ export function Projects({
   )
 }
 export function Tabs({
+  context,
   tabs,
   change,
   go,
@@ -218,6 +219,7 @@ export function Tabs({
   cache,
   paint,
 }: {
+  context: (t: Tab, x: number, y: number) => void
   tabs: Tab[]
   change: (tabs: Tab[]) => void
   go: Props['go']
@@ -247,6 +249,11 @@ export function Tabs({
       <div
         key={t.id}
         className={'sessionTab ' + (t.id === current.id ? 'selected' : '')}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          show(false)
+          context(t, e.clientX, e.clientY)
+        }}
         draggable
         onDragStart={(e) => e.dataTransfer.setData('application/x-session', t.id)}
         onDragOver={(e) => e.preventDefault()}
@@ -389,6 +396,7 @@ export function Manager({
   const visible = list.filter(
     (s) =>
       s.id !== managerId &&
+      !cache.get(s.id)?.side &&
       (!state || get(s) === state) &&
       (!date || s.time >= new Date(date + 'T00:00').getTime()),
   )

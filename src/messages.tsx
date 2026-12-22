@@ -7,7 +7,6 @@ import { Fragment, Children } from 'react'
 import { TerminalText } from './TerminalText'
 import { linked, FileLink, LocalImage, localUrl } from './Links'
 import { Stats } from './Review'
-import type { Git, Change } from './shared'
 import { thumbnail } from './attachments'
 import type { Picture } from './shared'
 import Markdown from 'react-markdown'
@@ -15,7 +14,6 @@ import gfm from 'remark-gfm'
 import hljs from 'highlight.js/lib/common'
 import {
   Check,
-  Copy,
   ChevronRight,
   FilePenLine,
   FileText,
@@ -29,47 +27,23 @@ import {
 } from 'lucide-react'
 import type { Entry, Approval } from './shared'
 import { basename } from './state'
-export function CopyText({ value, label = 'Copy' }: { value: string; label?: string }) {
-  const [ok, set] = useState(false)
-  return (
-    <button
-      className="icon"
-      title={ok ? 'Copied' : label}
-      onClick={async () => {
-        await window.base.copyText(value)
-        set(true)
-        setTimeout(() => set(false), 1300)
-      }}
-    >
-      {ok ? <Check /> : <Copy />}
-    </button>
-  )
-}
 import Formula from './Formula'
-const highlights = new Map<string, string>()
+import { CopyText, Syntax, InlineDiff, extension } from './InlineDiff'
+export { CopyText }
 function Code({ children, source }: { children?: ReactNode; source?: string }) {
   const props: any = isValidElement<any>(children) ? children.props : {}
   const lang = (props.className || '').replace('language-', '')
   const code = String(props.children ?? '').replace(/\n$/, '')
   if (source && props.className?.includes('math-display')) return <Formula tex={code} source={source} block />
-  // Only highlight.js escaped output is inserted. Markdown HTML remains disabled.
-  let html = ''
-  if (lang && code.length < 32000 && hljs.getLanguage(lang))
-    try {
-      const key = lang + '\0' + code
-      html = highlights.get(key) ?? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-      if (html.length < 100000) {
-        highlights.set(key, html)
-        if (highlights.size > 48) highlights.delete(highlights.keys().next().value!)
-      }
-    } catch {}
   return (
     <section className="code">
       <header>
         {lang || 'text'}
         <CopyText value={code} />
       </header>
-      <pre>{html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
+      <pre>
+        <Syntax lang={lang} code={code} />
+      </pre>
     </section>
   )
 }
@@ -235,28 +209,19 @@ function Activity({
   result,
   running,
   superMode,
-  turn,
-  cwd,
 }: {
   e: Entry
   result?: Entry
   running?: boolean
   superMode?: boolean
-  turn?: Git
-  cwd: string
 }) {
   const [expanded, set] = useState(() => expandedTools.has(e))
   const { Icon, label, info, file } = summary(e)
   const outcome = result || (e.kind === 'result' ? e : undefined)
   const elapsed =
     e.at && outcome?.at && outcome.at >= e.at ? ((outcome.at - e.at) / 1000).toFixed(1) + ' s' : ''
-  const target = file.replaceAll('\\', '/').toLowerCase()
-  const change =
-    file &&
-    /^(Edit|Write|MultiEdit)$/.test(e.tool || '') &&
-    turn?.changes.find((a) =>
-      [a.path, cwd.replaceAll('\\', '/') + '/' + a.path].some((f) => f.toLowerCase() === target),
-    )
+  const modified = outcome && !outcome.failed && /^(Edit|Write|MultiEdit)$/.test(e.tool || '')
+  const change = modified && outcome.delta
   return (
     <details
       className={'tool timeline ' + (e.parent ? 'child' : '')}
@@ -274,8 +239,8 @@ function Activity({
         <b>{label}</b>
         <span className="truncate">{file ? basename(file) : info.slice(0, 150)}</span>
         {change && (
-          <span title="Net file delta across the turn">
-            <Stats items={[change]} />
+          <span title="Changes in this operation">
+            <Stats items={[{ ...change, path: file, status: e.tool || '' }]} />
           </span>
         )}
         {outcome ? (
@@ -295,14 +260,32 @@ function Activity({
             <CopyText value={e.text} />
           </header>
           {file && <FileLink path={file} />}
-          {e.kind === 'tool' && <pre>{e.text}</pre>}
+          {change && outcome?.patch && <InlineDiff file={file} patch={outcome.patch} />}
+          {modified && !outcome?.patch && <p>Diff preview unavailable for this result.</p>}
+          {e.kind === 'tool' &&
+            (modified ? (
+              <details className="diffArgs">
+                <summary>JSON arguments</summary>
+                <pre>
+                  <Syntax lang="json" code={e.text} />
+                </pre>
+              </details>
+            ) : (
+              <pre>
+                <Syntax lang="json" code={e.text} />
+              </pre>
+            ))}
           {outcome && (
             <>
               <header>
                 {outcome.failed ? 'Failed' : 'Result'}
                 <CopyText value={outcome.text} />
               </header>
-              {/[\x1b┌╭│]/.test(outcome.text) ? (
+              {e.tool === 'Read' && !outcome.failed && hljs.getLanguage(extension(file)) ? (
+                <pre>
+                  <Syntax lang={extension(file)} code={outcome.text} />
+                </pre>
+              ) : /[\x1b┌╭│]/.test(outcome.text) ? (
                 <TerminalText text={outcome.text} />
               ) : (
                 <pre>{linked(outcome.text) || 'No text returned'}</pre>
@@ -322,7 +305,6 @@ const Row = memo(function Row({
   zoom,
   running,
   superMode,
-  turn,
   footer,
 }: Location & {
   footer?: string
@@ -330,7 +312,6 @@ const Row = memo(function Row({
   result?: Entry
   running?: boolean
   superMode?: boolean
-  turn?: Git
 }) {
   if (e.kind === 'user')
     return (
@@ -370,7 +351,7 @@ const Row = memo(function Row({
         <span>{e.text}</span>
       </div>
     )
-  return <Activity {...{ e, result, cwd, running, superMode, turn }} />
+  return <Activity {...{ e, result, running, superMode }} />
 })
 function roleColor(role: string) {
   if (/explor/i.test(role)) return '#6aa6f8'
@@ -449,7 +430,6 @@ function TurnRows({
   agents,
   running,
   superMode,
-  turn,
   ...location
 }: Location & {
   rows: Entry[]
@@ -458,7 +438,6 @@ function TurnRows({
   agents?: AgentInfo[]
   running: boolean
   superMode?: boolean
-  turn?: Git
 }) {
   const first = rows[0]
   const end = first.end
@@ -491,7 +470,6 @@ function TurnRows({
               e={e}
               running={running && (e.kind !== 'assistant' || i === rows.length - 1)}
               superMode={superMode}
-              turn={turn}
               result={e.kind === 'tool' ? results.get(e.toolId) : undefined}
               footer={lastReply === e ? footer : undefined}
             />
@@ -526,7 +504,6 @@ export const Messages = memo(function Messages({
   rows,
   running,
   superMode,
-  turn,
   agents,
   cwd,
   session,
@@ -538,7 +515,6 @@ export const Messages = memo(function Messages({
   count: number
   running: boolean
   superMode?: boolean
-  turn?: Git
 }) {
   const last = rows.findLastIndex((e) => e.kind === 'user' && !e.parent)
   const results = new Map(rows.filter((e) => e.kind === 'result').map((e) => [e.toolId, e]))
@@ -577,7 +553,6 @@ export const Messages = memo(function Messages({
           agents={teams.get(group[0])}
           running={current && running}
           superMode={current ? superMode : undefined}
-          turn={current ? turn : undefined}
           cwd={cwd}
           session={session}
           zoom={zoom}
@@ -635,7 +610,13 @@ export function Approve({ a, id }: { a: Approval; id: string }) {
           {Object.entries(a.input).map(([name, value]) => (
             <div key={name}>
               <small>{name.replaceAll('_', ' ')}</small>
-              <pre>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre>
+              <pre>
+                {typeof value === 'string' ? (
+                  value
+                ) : (
+                  <Syntax lang="json" code={JSON.stringify(value, null, 2)} />
+                )}{' '}
+              </pre>
             </div>
           ))}
         </div>

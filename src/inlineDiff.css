@@ -1,0 +1,111 @@
+.inlineDiff {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rail);
+  color: var(--text);
+}
+.review .inlineDiff {
+  flex: 1;
+}
+.diffBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 16px;
+  font-size: 11.5px;
+  color: var(--dim);
+  border-bottom: 1px solid var(--line);
+}
+.diffBar span {
+  margin-right: auto;
+}
+.diffViewport {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.tool .diffViewport {
+  max-height: 410px;
+}
+.diffGrid {
+  width: max-content;
+  min-width: 100%;
+  padding: 6px 0;
+  font:
+    12.5px/1.72 Consolas,
+    'Courier New',
+    monospace;
+  tab-size: 4;
+  font-variant-ligatures: none;
+}
+.diffLine {
+  display: grid;
+  grid-template-columns: repeat(2, calc(var(--digits) + 1.5ch)) 3ch 1fr;
+  align-items: baseline;
+  padding: 0 16px 0 4px;
+  white-space: pre;
+}
+.inlineDiff .diffLine.add {
+  background: light-dark(#d9f5e2, #123927);
+  color: inherit;
+}
+.inlineDiff .diffLine.del {
+  background: light-dark(#ffe3e2, #482124);
+  color: inherit;
+}
+.diffLine > span {
+  color: var(--dim);
+  text-align: right;
+  user-select: none;
+  padding-right: 1ch;
+}
+.diffLine > b {
+  text-align: center;
+  user-select: none;
+}
+.diffLine.add > .newLine,
+.diffLine.add > b {
+  color: light-dark(#13743b, #76e3a4);
+}
+.diffLine.del > .oldLine,
+.diffLine.del > b {
+  color: light-dark(#ab2031, #ff9197);
+}
+.inlineDiff .diffLine > code {
+  font: inherit;
+  white-space: pre;
+  padding: 0;
+  background: none;
+  color: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.diffLine .hljs-comment {
+  color: light-dark(#546357, #afb7b2);
+  font-style: italic;
+}
+.diffBreak,
+.diffMore {
+  padding: 4px 12px;
+  color: var(--dim);
+  font-size: 12px;
+  background: var(--panel);
+}
+.diffMore {
+  justify-content: center;
+  flex: none;
+}
+.tool .diffArgs > summary {
+  padding: 6px 14px;
+  color: var(--dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.diffArgs > summary::before {
+  content: '▸  ';
+}
+.diffArgs[open] > summary::before {
+  content: '▾  ';
+}

@@ -4,7 +4,7 @@ import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeThem
 import { join, relative, dirname, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
@@ -24,6 +24,52 @@ const home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 const page = join(import.meta.dirname, 'index.html')
 let win: BrowserWindow
 let browser: PreviewBrowser
+let panelGrant: { id: string; key: string } | undefined
+const openings = new Map<string, (ok: boolean) => void>()
+function panelControl(cwd: string, id: string): import('./panel-tools').PanelControl | undefined {
+  const grant = panelGrant
+  if (!grant || grant.id !== id) return
+  let working = false
+  const current = () =>
+    check(
+      panelGrant === grant &&
+        busy.get(cwd) === id &&
+        prefs.cwd === cwd &&
+        prefs.selected[cwd] === id &&
+        !win.isDestroyed() &&
+        win.isVisible() &&
+        !win.isMinimized(),
+      'Panel control unavailable. Return to this chat and check access.',
+    )
+  return async (input) => {
+    current()
+    check(!working, 'Use panel tools one at a time.')
+    working = true
+    try {
+      const command = 'panel' in input ? input : { panel: 'Browser' as const }
+      if ('path' in command && command.path) command.path = projectPaths([command.path])[0]
+      const token = randomUUID()
+      const shown = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          openings.delete(token)
+          resolve(false)
+        }, 4000)
+        openings.set(token, (ok) => {
+          clearTimeout(timer)
+          openings.delete(token)
+          resolve(ok)
+        })
+        win.webContents.send('event', { id, type: 'panel', token, command } satisfies RunEvent)
+      })
+      current()
+      check(shown, 'Could not open the panel. Check active chat, modal dialogs or an existing draft.')
+      if ('panel' in input) return { opened: input.panel }
+      return await browser.control(input, grant.key, current)
+    } finally {
+      working = false
+    }
+  }
+}
 let grant: { cwd: string; id: string } | undefined
 let updating = false
 let lastUpdate = ''
@@ -95,6 +141,7 @@ function model(name: string) {
   return name
 }
 const busy = new Map<string, string>()
+const readers = new Map<string, string>()
 const terminals = new Set<string>()
 const starting = new Set<string>()
 const cancelled = new Set<string>()
@@ -103,11 +150,11 @@ async function session(cwd: string, id: string) {
   check(!native?.cwd || relative(cwd, native.cwd) === '', 'This session belongs to a different folder.')
   return native
 }
-async function available(cwd: string, id: string) {
+async function available(cwd: string, id: string, independent = false) {
   check(
     ![...nativeIds.values()].includes(id) &&
-      !busy.has(cwd) &&
-      !terminals.has(cwd) &&
+      !readers.has(id) &&
+      (independent || (!busy.has(cwd) && !terminals.has(cwd))) &&
       ![...busy.values()].includes(id),
     'A turn or console is active here. Stop it or switch projects.',
   )
@@ -142,7 +189,7 @@ function event(e: RunEvent) {
   }
   if (e.type === 'end') {
     if (desk?.id === e.id) desk = undefined
-    void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
+    if (!readers.delete(e.id)) void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
     if (modeChanged)
       try {
         writeFileSync(modesFile, JSON.stringify([...ultraReplies]))
@@ -166,7 +213,7 @@ const engine = new Engine(event, undefined, undefined, async (id, input) => {
   )
   const limit = 12
   for (const path of paths) {
-    if (![...busy.values()].includes(id)) throw Error('Expired')
+    if (!readers.has(id)) throw Error('Expired')
     const rows = await ws.sessions(root(path), input.query)
     root(path)
     for (const row of rows) {
@@ -259,6 +306,29 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   fileIds: (cwd, paths) => fileIds(root(cwd), projectPaths(paths)),
   listFiles: (cwd, path) => listFiles(root(cwd), text(path, 32768)),
   previewFile: (cwd, path) => previewFile(root(cwd), text(path, 32768)),
+  async panelReady(token, ok) {
+    openings.get(uuid(token))?.(ok === true)
+  },
+  async panelAccess(id, enabled) {
+    uuid(id)
+    if (!enabled) {
+      if (panelGrant?.id === id) panelGrant = undefined
+      return false
+    }
+    check(!busy.has(prefs.cwd) && !desk, 'Enable panel control before starting a turn.')
+    const result = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: 'Allow Claude to control panels in this chat?',
+      detail:
+        'Claude Code can open panels, navigate the built-in Browser and send page text and controls to your configured provider, including signed-in pages. Clicks and form actions use Claude Code permissions. Only enable for trusted tasks. Switching chats or turning this off revokes access.',
+      buttons: ['Cancel', 'Allow for this chat'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (result.response !== 1) return false
+    panelGrant = { id, key: randomUUID() }
+    return true
+  },
   async browserBounds(b) {
     browser.bounds(b)
   },
@@ -370,7 +440,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     const metrics = app.getAppMetrics()
     return {
       processes: metrics.length,
-      cli: busy.size + terminals.size,
+      cli: readers.size + busy.size + terminals.size,
       free: Math.round(freemem() / 1048576),
       details: metrics.map((m) => ({
         name:
@@ -438,6 +508,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     }
     prefs.roots = [cwd, ...prefs.roots.filter((p) => p !== cwd)]
     grant = undefined
+    if (prefs.cwd !== cwd) panelGrant = undefined
     prefs.cwd = cwd
     save()
     return prefs
@@ -445,7 +516,10 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   async forget(path) {
     grant = undefined
     if (desk?.cwd === path && !busy.has(path)) desk = undefined
-    check(!busy.has(path) && !terminals.has(path), 'Close the active turn or console first.')
+    check(
+      ![...readers.values()].includes(path) && !busy.has(path) && !terminals.has(path),
+      'Close the active turn or console first.',
+    )
     prefs.roots = prefs.roots.filter((x) => x !== path)
     delete prefs.selected[path]
     delete prefs.interrupted[path]
@@ -454,6 +528,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     return prefs
   },
   async select(path, id) {
+    if (panelGrant && id && panelGrant.id !== id) panelGrant = undefined
     if (grant?.id !== id || grant?.cwd !== path) grant = undefined
     prefs.selected[root(path)] = id ? uuid(id) : ''
     save()
@@ -563,7 +638,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       }
       return false
     }
-    const free = () => !busy.size && !terminals.size && !starting.size && !updating && !desk
+    const free = () => !readers.size && !busy.size && !terminals.size && !starting.size && !updating && !desk
     check(free(), 'Finish other sessions and disconnect DeskDive first.')
     const pick = await dialog.showOpenDialog(win, {
       title: 'Choose a trusted local deskdive.exe',
@@ -594,7 +669,16 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     if (action === 'notes')
       await shell.openExternal('https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md')
     const locked = () =>
-      !!(probing || busy.size || starting.size || terminals.size || ptys.size || desk || quitting)
+      !!(
+        probing ||
+        readers.size ||
+        busy.size ||
+        starting.size ||
+        terminals.size ||
+        ptys.size ||
+        desk ||
+        quitting
+      )
     if (action === 'update') {
       check(!updating && !locked(), 'Close active sessions and terminals first.')
       updating = true
@@ -636,7 +720,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         (text(prompt, 200000).trim() || r.imageIds?.length),
     )
     check(
-      !updating && (!desk || (desk.id === id && desk.cwd === cwd && !r.manager && mode === 'manual')),
+      !updating &&
+        (!desk || (desk.id === id && desk.cwd === cwd && !r.manager && !r.side && mode === 'manual')),
       'Update or desktop reservation active. Use Ask mode for DeskDive.',
     )
     model(r.model)
@@ -649,9 +734,15 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     starting.add(id)
     let reserved = false
     try {
-      await available(root(cwd), id)
-      check(!busy.has(cwd) && !terminals.has(cwd) && ![...busy.values()].includes(id), 'Project busy.')
-      busy.set(cwd, id)
+      const independent = r.manager === true || r.side === true
+      check(!(r.side && r.manager))
+      await available(root(cwd), id, independent)
+      check(!readers.has(id) && ![...busy.values()].includes(id), 'Session busy.')
+      if (independent) readers.set(id, cwd)
+      else {
+        check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
+        busy.set(cwd, id)
+      }
       reserved = true
       // A fresh UUID is passed as --session-id. Only explicit resumes may
       // attach to a transcript. A miss makes the SDK scan other worktrees.
@@ -661,29 +752,33 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         return
       }
       check(!resume || native, 'Native transcript missing. Refresh sessions or start a new one.')
-      if (!r.background) prefs.selected[cwd] = id
-      prefs.interrupted[cwd] = id
+      if (!r.background && !r.side) prefs.selected[cwd] = id
+      if (!independent) prefs.interrupted[cwd] = id
       save()
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
-      review.track(cwd, id)
+      if (!independent) review.track(cwd, id)
       state.set(id, { time: Date.now(), status: 'running', waiting: new Set() })
-      await engine.run({
-        cwd,
-        id,
-        mode: r.manager ? 'manual' : mode,
-        desktop: desk?.id === id ? desk.exe : undefined,
-        manager: r.manager === true,
-        prompt,
-        resume: !!native,
-        model: r.model,
-        images: blocks,
-        effort: r.effort,
-        thinking: r.thinking,
-        ultracode: r.ultracode,
-      })
+      await engine.run(
+        {
+          cwd,
+          id,
+          side: r.side === true,
+          mode: independent ? 'manual' : mode,
+          desktop: desk?.id === id ? desk.exe : undefined,
+          manager: r.manager === true,
+          prompt,
+          resume: !!native,
+          model: r.model,
+          images: blocks,
+          effort: r.effort,
+          thinking: r.thinking,
+          ultracode: r.ultracode,
+        },
+        !independent && !r.background && !desk && mode !== 'plan' ? panelControl(cwd, id) : undefined,
+      )
     } catch (err) {
-      if (reserved) review.cancel(id)
+      if (reserved && !readers.delete(id)) review.cancel(id)
       if (desk?.id === id) desk = undefined
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
@@ -697,6 +792,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     }
   },
   async stop(id) {
+    if (panelGrant?.id === id) panelGrant = { id, key: randomUUID() }
     if (starting.has(id)) cancelled.add(id)
     engine.stop(uuid(id))
   },

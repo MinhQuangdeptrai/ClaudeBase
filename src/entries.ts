@@ -35,7 +35,53 @@ function resultText(value: unknown): string {
   return ''
 }
 
+// The SDK attaches one tool_use_result to a user message. Never distribute
+// one patch across multiple result IDs or fall back to a whole-turn Git total.
+function delta(value: unknown, result: Entry) {
+  if (!record(value) || typeof value.filePath !== 'string') return
+  if (value.type === 'create' && typeof value.content === 'string') {
+    const text = value.content
+    const plus = (text.match(/\n/g)?.length ?? 0) + (text && !text.endsWith('\n') ? 1 : 0)
+    if (plus && text.length + plus <= 524288) {
+      const lines = text.replace(/\r?\n$/, '').split(/\r?\n/)
+      result.patch = redact(
+        '@@ -0,0 +1,' +
+          plus +
+          ' @@\n+' +
+          lines.join('\n+') +
+          (text.endsWith('\n') ? '\n' : '\n\\ No newline at end of file\n'),
+      )
+    }
+    return { plus, minus: 0 }
+  }
+  if (!Array.isArray(value.structuredPatch) || !value.structuredPatch.length) return
+  let patch = '',
+    preview = true
+  let plus = 0,
+    minus = 0
+  for (const hunk of value.structuredPatch) {
+    if (!record(hunk) || !Array.isArray(hunk.lines)) return
+    const { oldStart, oldLines, newStart, newLines } = hunk
+    if (
+      ![oldStart, oldLines, newStart, newLines].every(
+        (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0,
+      )
+    )
+      preview = false
+    if (preview) patch += '@@ -' + oldStart + ',' + oldLines + ' +' + newStart + ',' + newLines + ' @@\n'
+    for (const line of hunk.lines) {
+      if (typeof line !== 'string') return
+      if (patch.length + line.length > 524288) preview = false
+      if (preview) patch += line + '\n'
+      if (line.startsWith('+')) plus++
+      if (line.startsWith('-')) minus++
+    }
+  }
+  if (preview && (plus || minus)) result.patch = redact(patch)
+  if (plus || minus) return { plus, minus }
+}
 export function entries(message: {
+  tool_use_result?: unknown
   type: 'user' | 'assistant' | 'system'
   parent_tool_use_id?: unknown
   message: unknown
@@ -70,6 +116,11 @@ export function entries(message: {
       }
     } else continue // Do not expose hidden thinking, signatures, or unknown blocks.
     items.push({ ...entry, parent })
+  }
+  if (message.tool_use_result) {
+    const results = items.filter((e) => e.kind === 'result')
+    if (results.length === 1 && !results[0].failed)
+      results[0].delta = delta(message.tool_use_result, results[0])
   }
   return items
 }

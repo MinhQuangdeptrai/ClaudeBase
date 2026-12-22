@@ -16,6 +16,8 @@ export interface Entry {
   text: string
   tool?: string
   toolId?: string
+  patch?: string
+  delta?: { plus: number; minus: number }
   failed?: boolean
   parent?: string
   at?: number
@@ -67,6 +69,7 @@ export interface Detection {
 }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface Run {
+  side?: boolean
   manager?: boolean
   desktop?: string
   cwd: string
@@ -121,6 +124,11 @@ export interface AgentInfo {
   duration?: number
 }
 export type EventData =
+  | {
+      type: 'panel'
+      token: string
+      command: Extract<import('./panel-tools').PanelCommand, { panel: string }>
+    }
   | { type: 'agent'; agent: AgentInfo }
   | { type: 'review'; value: Git }
   | { type: 'waiting'; value: boolean }

@@ -7,6 +7,7 @@ import type { TerminalEvent } from './terminal'
 interface Props {
   cwd: string
   visible: boolean
+  onChat?: () => void
   onClose: () => void
   native?: import('./api').NativeLaunch
   onExit?: (code: number, reason?: string) => void
@@ -17,12 +18,12 @@ export function TerminalView(props: Props) {
   return <Session key={props.cwd + ':' + props.native?.id} {...props} />
 }
 
-function Session({ cwd, visible, onClose, native, onExit, command }: Props) {
+function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Props) {
   const claude = !!native
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const id = useRef('')
-  const [mounted, mount] = useState(visible)
+  const [mounted, mount] = useState(visible || claude)
   const [restart, reload] = useState(0)
   const [status, setStatus] = useState('Starting…')
   const [ended, end] = useState(false)
@@ -188,8 +189,10 @@ function Session({ cwd, visible, onClose, native, onExit, command }: Props) {
     }
   }, [cwd, claude, restart, mounted, api])
   useEffect(() => {
-    if (visible) term.current?.focus()
-    else term.current?.blur()
+    const terminal = term.current
+    if (!terminal) return
+    if (visible) terminal.focus()
+    else terminal.blur()
   }, [visible])
   const insert = claude && command && /^[a-zA-Z][a-zA-Z0-9_:-]{0,79}$/.test(command) ? command : ''
   return (
@@ -203,10 +206,10 @@ function Session({ cwd, visible, onClose, native, onExit, command }: Props) {
     >
       <div className="term-actions">
         <SquareTerminal />
-        <strong>{claude ? 'Claude Code' : 'PowerShell'}</strong>
+        <strong>{claude ? 'Native CLI · Input owner' : 'PowerShell'}</strong>
         {status && <span role="status">{status}</span>}
         <div />
-        {ended && (
+        {ended && !native && (
           <button className="icon" title="Restart terminal" onClick={() => reload((n) => n + 1)}>
             <RotateCcw />
           </button>
@@ -225,7 +228,9 @@ function Session({ cwd, visible, onClose, native, onExit, command }: Props) {
           <Eraser />
         </button>
         {native ? (
-          <span>/exit to return to Chat</span>
+          <button onClick={onChat} title="Keep Native CLI running">
+            View Chat
+          </button>
         ) : (
           <button className="icon" title="Close terminal and stop its processes" onClick={onClose}>
             <Trash2 />

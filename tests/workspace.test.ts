@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { build } from 'esbuild'
 import { diff, git, history, rename, resolveFile, sessions } from '../src/workspace.js'
+import { diffRows } from '../src/diffRows.js'
 import { entries, containsText } from '../src/entries.js'
 import { redact } from '../src/redact.js'
 
@@ -280,4 +281,51 @@ test('turn deltas exclude earlier edits, do not touch index and track committed 
   assert.doesNotMatch(code?.patch || '', /\+before/)
   assert.equal(last.changes.find((c) => c.path === 'new')?.minus, 1)
   assert.deepEqual(await readFile(index), bytes)
+})
+test('file deltas belong to one verified operation and skip failures or missing patches', () => {
+  const block = { type: 'tool_result', tool_use_id: 'one', content: 'ok' }
+  const parse = (data: object, content: object[] = [block]) =>
+    entries({ type: 'user', message: { content }, tool_use_result: { filePath: 'sample.lua', ...data } })
+  const patch = { structuredPatch: [{ lines: [' same', '-old', '+new', '+next'] }] }
+  assert.deepEqual(parse(patch)[0].delta, { plus: 2, minus: 1 })
+  assert.deepEqual(parse({ type: 'create', content: 'a\r\nb\r\n' })[0].delta, { plus: 2, minus: 0 })
+  assert.deepEqual(parse({ type: 'create', content: 'last' })[0].delta, { plus: 1, minus: 0 })
+  assert.equal(parse({ type: 'update', structuredPatch: [], content: 'unknown' })[0].delta, undefined)
+  assert.equal(parse(patch, [{ ...block, is_error: true }])[0].delta, undefined)
+  assert(parse(patch, [block, { ...block, tool_use_id: 'two' }]).every((e) => !e.delta))
+})
+test('unified rows track both coordinates, multiple hunks and Git scopes', () => {
+  const rows = diffRows(
+    'Staged\n--- a/file\n+++ b/file\n@@ -12,2 +12,3 @@\n-\told  \n+\tnew  \n+next\n same\n@@ -80 +81 @@\n-last\n+new\n\\ No newline at end of file\n\nWorking tree\n@@ -0,0 +1 @@\n+first\n',
+  )
+  assert.deepEqual(
+    rows.filter((r) => r.mark).map((r) => [r.old, r.next]),
+    [
+      [12, undefined],
+      [undefined, 12],
+      [undefined, 13],
+      [13, 14],
+      [80, undefined],
+      [undefined, 81],
+      [undefined, 1],
+    ],
+  )
+  assert.equal(rows[1].text, '\told  ')
+  assert.equal(rows[2].text, '\tnew  ')
+  assert.deepEqual(diffRows('Binary change.'), [])
+  assert.deepEqual(diffRows('@@ -3,4 +3,4 @@\n+partial'), [])
+})
+test('CLI previews redact secrets and retain counts without sending entire large files', () => {
+  const get = (content: string) =>
+    entries({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'op', content: 'ok' }] },
+      tool_use_result: { type: 'create', filePath: 'file.lua', content },
+    })[0]
+  const small = get('local password = "private123"\r\n\treturn 42')
+  assert(small.patch && !small.patch.includes('private123'))
+  assert.equal(diffRows(small.patch)[1].text, '\treturn 42')
+  const big = get('something\n'.repeat(60000))
+  assert.equal(big.patch, undefined)
+  assert.equal(big.delta?.plus, 60000)
 })

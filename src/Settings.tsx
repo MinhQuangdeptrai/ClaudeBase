@@ -208,7 +208,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.5</h3>
+        <h3>ClaudeBase 1.5.1</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

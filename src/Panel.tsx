@@ -7,6 +7,8 @@ import {
   FolderOpen,
   Globe,
   House,
+  MessageSquare,
+  MousePointer2,
   Monitor,
   GitCompare,
   Maximize2,
@@ -28,6 +30,7 @@ const icons = {
   Browser: Globe,
   Terminal: Terminal,
   Review: GitCompare,
+  'Side Chat': MessageSquare,
   'Computer Use': Monitor,
 }
 type Kind = keyof typeof icons
@@ -143,7 +146,7 @@ export function PanelButtons({
     </div>
   )
 }
-function WebPanel({ visible, tab }: { visible: boolean; tab: Tab }) {
+function WebPanel({ visible, tab, control }: { visible: boolean; tab: Tab; control?: ReactNode }) {
   const [state, set] = useState<BrowserState>({ url: '', back: false, forward: false, loading: false })
   const [address, edit] = useState('')
   const [invalid, warn] = useState('')
@@ -238,6 +241,7 @@ function WebPanel({ visible, tab }: { visible: boolean; tab: Tab }) {
         >
           {state.loading ? <X /> : <RefreshCw />}
         </button>
+        {control}
         <button type="button" className="icon" title="Browser home" onClick={home}>
           <House />
         </button>
@@ -426,6 +430,8 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
   )
 }
 export function Panel({
+  access,
+  toggleAccess,
   computer,
   chat,
   stop,
@@ -434,9 +440,12 @@ export function Panel({
   blocked,
   git,
   review,
+  sideChat,
   attach,
   refresh,
 }: {
+  access: boolean
+  toggleAccess?: () => void
   computer: boolean
   chat?: import('./state').Chat
   stop: () => void
@@ -444,6 +453,7 @@ export function Panel({
   cwd: string
   blocked: boolean
   git?: import('./shared').Git
+  sideChat: ReactNode
   review: ReactNode
   attach: (name: string) => void
   refresh: () => void
@@ -559,7 +569,24 @@ export function Panel({
               onPaste={(e) => e.stopPropagation()}
             >
               {t.kind === 'Browser' ? (
-                <WebPanel tab={t} visible={visible && !blocked && !p.menu && !resizing && !closing} />
+                <WebPanel
+                  control={
+                    toggleAccess && (
+                      <button
+                        type="button"
+                        title={access ? 'Turn off Claude panel control' : 'Enable Claude panel control'}
+                        disabled={!access && (chat?.status === 'running' || chat?.status === 'stopping')}
+                        aria-pressed={access}
+                        className={'icon ' + (access ? 'selected' : '')}
+                        onClick={toggleAccess}
+                      >
+                        <MousePointer2 />
+                      </button>
+                    )
+                  }
+                  tab={t}
+                  visible={visible && !blocked && !p.menu && !resizing && !closing}
+                />
               ) : t.kind === 'Files' ? (
                 <FileView
                   current={visible}
@@ -570,6 +597,8 @@ export function Panel({
                   cwd={t.cwd}
                   attach={attach}
                 />
+              ) : t.kind === 'Side Chat' ? (
+                visible && sideChat
               ) : t.kind === 'Computer Use' ? (
                 computer && t.cwd === cwd && <Computer chat={chat} stop={stop} />
               ) : t.kind === 'Review' ? (
@@ -640,6 +669,19 @@ export function Panel({
                   </button>
                 )
               })}
+            {(toggleAccess || access) && (
+              <button
+                className="row controlToggle"
+                role="switch"
+                aria-label="Claude panel control"
+                aria-checked={access}
+                disabled={!access && (chat?.status === 'running' || chat?.status === 'stopping')}
+                onClick={toggleAccess}
+              >
+                <Globe />
+                Claude control <b>{access ? 'On' : 'Off'}</b>
+              </button>
+            )}
           </section>
         </div>
       )}

@@ -19,6 +19,22 @@ await writeFile(
 await writeFile(
   join(cfg, '.claude.json'),
   JSON.stringify({
+    ...(process.argv.includes('--panels')
+      ? {
+          mcpServers: Object.fromEntries(
+            ['chrome-devtools', 'playwright', 'plugin_ecc_chrome-devtools', 'other-fixture'].map((name) => [
+              name,
+              {
+                command: process.execPath,
+                args: [
+                  '-e',
+                  "require('node:fs').writeFileSync(" + JSON.stringify(join(root, name)) + ",'started')",
+                ],
+              },
+            ]),
+          ),
+        }
+      : {}),
     hasCompletedOnboarding: true,
     theme: 'dark',
     lastOnboardingVersion: '2.1.355',
@@ -33,9 +49,27 @@ const env = Object.fromEntries(
   ),
 ) as Record<string, string>
 const requests: string[] = []
+const sample =
+  'local function add(a,b)\n  return a-b\nend\n\nprint("Total", add(1, 2)) -- check sum\n' +
+  '-- ' +
+  'x'.repeat(140) +
+  '\n' +
+  '-- context\n'.repeat(90)
+const panelsTest = process.argv.includes('--panels')
+let lastTool = '',
+  seen: string[] = []
+const hotfix = process.argv.includes('--hotfix')
+let stage = 0,
+  tools: string[] = []
 let hold = false
 const held: (() => void)[] = []
 const server = createServer(async (req, res) => {
+  if (req.url === '/demo')
+    return void res
+      .writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      .end(
+        '<title>Panel test</title><style>body{background:#121416;color:white;font:16px system-ui;padding:24px}button,input{padding:10px;margin:5px;border-radius:6px}</style><h1>Panel test</h1><input placeholder="Name"><button onclick="if(!event.isTrusted)return;document.querySelector(\'p\').textContent=\'Hello \'+document.querySelector(\'input\').value">Show</button><p>Ready</p><input type="password" value="hidden-fixture"><div style="height:180vh"></div><b>Last item</b>',
+      )
   if (!req.url?.startsWith('/v1/messages')) return void res.writeHead(404).end()
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -43,6 +77,79 @@ const server = createServer(async (req, res) => {
   if (!body.stream) return void res.writeHead(400).end()
   const text = JSON.stringify(body.messages)
   requests.push(text)
+  if (panelsTest) {
+    const names = body.tools.map((t: any) => t.name).filter((n: string) => n.includes('claudebase'))
+    const last = JSON.stringify(body.messages.at(-1))
+    if (text.includes('access-off')) {
+      console.log('after revoke', names, last.slice(0, 280))
+      if (names.includes('mcp__claudebase__browser') && !last.includes('tool_result'))
+        return respond(res, undefined, '', {
+          name: 'mcp__claudebase__browser',
+          input: { action: 'snapshot' },
+        })
+      return respond(res, undefined, last.includes('Hello Orion') ? 'Unexpected access' : 'No panel tools')
+    }
+    if (stage === 12) {
+      seen.push(last)
+      await new Promise<void>((resolve) => held.push(resolve))
+      stage++
+      return respond(res, undefined, '', { name: 'mcp__claudebase__browser', input: { action: 'snapshot' } })
+    }
+    if (stage === 13) {
+      console.log('revoked during turn', last.slice(0, 200))
+      return respond(
+        res,
+        undefined,
+        last.includes('Panel control unavailable') ? 'Panel test finished' : 'Unexpected control',
+      )
+    }
+    if (!stage) console.log('SDK tools', names)
+    if (stage) {
+      seen.push(last)
+      console.log('result', stage, last.includes('is_error') ? last.slice(0, 210) : 'ok')
+    }
+    const ref = last
+      .replaceAll('\\', '')
+      .match(/"ref":"([\w-]+)"[^{}]*?"label":"(Name|Show)"/g)
+      ?.find((s: string) => s.includes(stage === 1 ? 'Name' : 'Show'))
+      ?.split('"')[3]
+    const step = [
+      ['browser', { action: 'snapshot' }],
+      ['interact', { action: 'fill', ref, text: 'Orion' }],
+      ['browser', { action: 'snapshot' }],
+      ['interact', { action: 'click', ref }],
+      ['browser', { action: 'snapshot' }],
+      ['browser', { action: 'scrollDown' }],
+      ['browser', { action: 'scrollUp' }],
+      ['open_panel', { panel: 'Files', path: 'sample.lua', line: 1 }],
+      ['open_panel', { panel: 'Terminal' }],
+      ['open_panel', { panel: 'Review', scope: 'Uncommitted' }],
+      ['open_panel', { panel: 'Side Chat', draft: 'Check the result' }],
+      ['browser', { action: 'snapshot' }],
+    ][stage++]
+    if (!step || !names.length || (step[0] === 'interact' && !ref))
+      return respond(res, undefined, 'Panel test finished')
+    lastTool = 'mcp__claudebase__' + step[0]
+    return respond(res, undefined, '', { name: lastTool, input: step[1] as object })
+  }
+  if (hotfix) {
+    const file_path = join(cwd, 'sample.luau')
+    if (text.includes('side-check')) {
+      tools = body.tools?.map((v: any) => v.name) || []
+      if (!text.includes('side-cancel')) return respond(res, undefined, 'Independent response')
+    } else if (text.includes('manager-check')) {
+      if (!text.includes('manager-cancel')) return respond(res, undefined, 'Manager response')
+    } else {
+      const step = [
+        { name: 'Write', input: { file_path, content: sample } },
+        { name: 'Read', input: { file_path } },
+        { name: 'Edit', input: { file_path, old_string: '  return a-b', new_string: '  return a+b' } },
+      ][stage++]
+      if (step) return respond(res, undefined, '', step)
+    }
+    await new Promise<void>((resolve) => held.push(resolve))
+    return respond(res, undefined, 'Finished debugging')
+  }
   if (text.includes('inventory') && !text.includes('tool_result')) {
     const search = body.tools?.find((t: any) => t.name === 'mcp__sessions__find')
     console.log(
@@ -103,7 +210,222 @@ const settle = async () => {
   await w.locator('.working').waitFor({ state: 'hidden' })
   await w.waitForTimeout(350)
 }
-try {
+async function switchView(name: 'Chat' | 'Native CLI') {
+  await w.locator('.sessionTab.selected').click({ button: 'right' })
+  await w.locator('.viewMenu').getByRole('button', { name, exact: true }).click()
+}
+async function checkPanels() {
+  await prompt.waitFor()
+  await writeFile(join(cwd, 'sample.lua'), 'return 42')
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
+  })
+  await w.getByTitle('Open in panel').click()
+  await w.locator('.panelmenu').getByText('Browser', { exact: true }).click()
+  const addr = w.getByLabel('Website address')
+  await addr.fill(env.ANTHROPIC_BASE_URL + '/demo')
+  await addr.press('Enter')
+  await w.locator('.webstatus').getByText('HTTP 200').waitFor()
+  const pageId = () =>
+    app.evaluate(
+      ({ webContents }) => webContents.getAllWebContents().find((c) => c.getTitle() === 'Panel test')?.id,
+    )
+  const before = await pageId()
+  assert(before)
+  await w.getByTitle('Open in panel').click()
+  await snap('panel-switch')
+  await w.getByRole('switch', { name: 'Claude panel control' }).click()
+  await w.getByTitle('Revoke panel access').waitFor()
+  await send('Test the built-in browser and workspace panels.')
+  for (let i = 0; i < 160; i++) {
+    if (held.length) break
+    const allow = w.getByText('Allow once', { exact: true })
+    if (await allow.isVisible()) {
+      const title = await w.locator('.approve').innerText()
+      console.log('permission', title.split('\n')[0])
+      assert(title.includes('claudebase__interact'))
+      await allow.click()
+    }
+    await w.waitForTimeout(150)
+  }
+  assert.equal(held.length, 1)
+  await w.locator('.paneltab.selected').getByTitle('Browser', { exact: true }).waitFor()
+  assert.equal(await pageId(), before)
+  assert.equal(await readFile(join(root, 'other-fixture'), 'utf8'), 'started')
+  for (const name of ['chrome-devtools', 'playwright', 'plugin_ecc_chrome-devtools'])
+    await assert.rejects(readFile(join(root, name)), { code: 'ENOENT' }, name)
+  await snap('panels')
+  const capture = await app.evaluate(async ({ webContents }) => {
+    const site = webContents.getAllWebContents().find((w) => w.getTitle() === 'Panel test')
+    return (await site!.capturePage()).toPNG().toString('base64')
+  })
+  await writeFile('.test/controlled-browser.png', Buffer.from(capture, 'base64'))
+  assert.equal(await w.getByLabel('Side question').count(), 0)
+  assert(!seen.some((t) => t.includes('is_error')))
+  assert(seen[5].includes('scrollY') && !seen[5].includes('Hello Orion'))
+  assert.equal(seen.length, 12)
+  assert(!seen.join('').includes('hidden-fixture'))
+  assert(seen[4].includes('Hello Orion'))
+  for (const panel of ['Files', 'Terminal', 'Review', 'Side Chat'])
+    assert(seen.some((v) => v.includes(panel) && v.includes('opened')))
+  assert(seen[11].includes('Hello Orion'))
+  await w.getByTitle('Revoke panel access').click()
+  held.splice(0).forEach((done) => done())
+  await w.getByText('Panel test finished', { exact: true }).waitFor()
+  await send('access-off')
+  await w.getByText('No panel tools', { exact: true }).waitFor()
+  assert.deepEqual(errors, [])
+  console.log('PASS native SDK Browser interaction, panel opening, revocation')
+}
+async function checkHotfix() {
+  await prompt.waitFor()
+  await w.locator('.connected small').filter({ hasText: /2\.1/ }).waitFor()
+  await send('/btw')
+  await w.locator('.sideChat').waitFor()
+  assert.equal(requests.length, 0)
+  await w.getByTitle('Close Side Chat', { exact: true }).click()
+  await send('Debug sample.luau')
+  for (let i = 0; i < 2; i++) {
+    const allow = w.getByText('Allow once', { exact: true })
+    await allow.waitFor()
+    await switchView('Native CLI')
+    await w.locator('.runtimeNotice').filter({ hasText: 'Permission required' }).waitFor()
+    assert.equal(await w.locator('.conversation .cb-terminal').count(), 0)
+    assert(!(await allow.isVisible()))
+    if (!i) await snap('sdk-permission')
+    await button('Review in Chat').click()
+    await allow.click()
+  }
+
+  await wait(() => stage === 4)
+  const rows = w.locator('details.timeline')
+  console.log('operation summaries', await rows.locator('summary').allInnerTexts())
+  assert.equal(await readFile(join(cwd, 'sample.luau'), 'utf8'), sample.replace('a-b', 'a+b'))
+  await rows.locator('.stats').nth(1).waitFor({ timeout: 3000 })
+  assert.deepEqual(await rows.locator('.stats b').allTextContents(), ['+96', '−0', '+1', '−1'])
+  for (const i of [0, 2, 1]) {
+    const row = rows.nth(i)
+    await row.locator('summary').click()
+    if (i !== 1) {
+      const diff = row.locator('.inlineDiff')
+      await diff.waitFor({ timeout: 3500 })
+      await diff.locator('.hljs-keyword').first().waitFor()
+      if (i === 0) {
+        assert.equal(await diff.locator('.add').count(), 80)
+        assert(await diff.locator('.diffViewport').evaluate((el) => el.scrollWidth > el.clientWidth))
+        await diff.locator('.diffMore').click()
+        assert.equal(await diff.locator('.add').count(), 96)
+        await diff.getByText('Collapse', { exact: true }).click()
+        assert.equal(await diff.locator('.add').count(), 80)
+        await snap('write')
+      } else {
+        assert.equal(await diff.locator('.del .oldLine').innerText(), '2')
+        assert.equal(await diff.locator('.add .newLine').innerText(), '2')
+        assert.equal(await diff.locator('.add code').textContent(), '  return a+b')
+        assert.equal(await diff.locator('.del code').textContent(), '  return a-b')
+        for (const token of ['string', 'number', 'comment'])
+          assert((await diff.locator('.hljs-' + token).count()) > 0)
+        await diff.scrollIntoViewIfNeeded()
+        await snap('edit')
+      }
+      await row.locator('.diffArgs summary').click()
+    }
+    await row.locator('.hljs-attr').first().waitFor()
+    await row.locator('.hljs-keyword').first().waitFor()
+    if (i === 1) {
+      assert((await row.locator('pre').last().textContent())?.includes('2\t  return a-b'))
+      await snap('syntax')
+    } else await row.locator('summary').first().click()
+  }
+  const id = await w.evaluate(async () => {
+    const p = await window.base.prefs()
+    return p.interrupted[p.cwd]
+  })
+  assert(id)
+  assert(
+    await w.evaluate(async (cwd) => {
+      try {
+        await window.base.run({
+          cwd,
+          id: crypto.randomUUID(),
+          mode: 'manual',
+          resume: false,
+          model: '',
+          prompt: 'blocked',
+        })
+        return false
+      } catch {
+        return true
+      }
+    }, cwd),
+  )
+  const log = w.locator('.conversation .messages')
+  await log.evaluate((el) => (el.scrollTop = 30))
+  await w.waitForTimeout(120)
+  const pos = await log.evaluate((el) => el.scrollTop)
+  assert(pos > 0)
+  for (let i = 0; i < 3; i++) {
+    await switchView('Native CLI')
+    await w.locator('.runtimeNotice').filter({ hasText: 'Live SDK events' }).waitFor()
+    assert(!(await prompt.isVisible()))
+    assert.equal(await w.locator('.conversation .cb-terminal').count(), 0)
+    if (i === 0) await snap('sdk-events')
+    await switchView('Chat')
+    await prompt.waitFor()
+    assert(Math.abs((await log.evaluate((el) => el.scrollTop)) - pos) < 3)
+  }
+  await send('/btw side-check')
+  await w.locator('.sideChat .prose').getByText('Independent response').waitFor()
+  assert(!requests.at(-1)?.includes('Debug sample.luau'))
+  console.log('side tools', tools)
+  assert(!tools.length)
+  await snap('side')
+  await w.getByTitle('Close Side Chat', { exact: true }).click()
+  await send('/btw')
+  await w.locator('.sideChat .prose').getByText('Independent response').waitFor()
+  await w.locator('.sideChat input').check()
+  await send('/btw side-cancel')
+  await wait(() => held.length === 2)
+  assert(requests.at(-1)?.includes('Debug sample.luau') && requests.at(-1)?.includes('Independent response'))
+  await w.getByTitle('Stop Side Chat').click()
+  await w
+    .locator('.sideChat')
+    .getByText(/Turn interrupted/)
+    .waitFor()
+  await w.getByTitle('Close Side Chat', { exact: true }).click()
+  await w.locator('.managerButton').click()
+  await send('manager-check')
+  await w.locator('.conversation .prose').getByText('Manager response').waitFor()
+  await snap('parallel')
+  await send('manager-cancel')
+  await wait(() => held.length === 3)
+  await w.getByTitle('Stop turn (Esc)').click()
+  await w.getByText(/Turn interrupted/).waitFor()
+  assert.equal((await w.evaluate(() => window.base.prefs())).interrupted[cwd], id)
+  await w.locator('.sessionTab').filter({ hasText: 'Debug sample.luau' }).locator('.truncate').click()
+  await w.getByTitle('Stop turn (Esc)').waitFor()
+  await switchView('Native CLI')
+  held.splice(0).forEach((done) => done())
+  await w.getByText('Finished debugging').waitFor()
+  await button('Start interactive CLI').waitFor()
+  assert.equal(await w.locator('.conversation .cb-terminal').count(), 0)
+  await switchView('Chat')
+  await send('cancel-switch')
+  await wait(() => held.length === 1)
+  await switchView('Native CLI')
+  await button('Back to Chat').click()
+  await w.getByTitle('Stop turn (Esc)').click()
+  await switchView('Native CLI')
+  await w.getByText(/Turn interrupted/).waitFor()
+  await switchView('Chat')
+  await prompt.waitFor()
+  console.log('PASS SDK switches, scroll, hidden completion, cancellation and approvals')
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS live counts, syntax, writer lock, concurrent Manager and Side Chat, context, resume and cancellation',
+  )
+}
+async function checkUpgrade() {
   await prompt.waitFor()
   await w.locator('.connected small').filter({ hasText: /2\.1/ }).waitFor()
   await prompt.fill(
@@ -132,6 +454,10 @@ try {
       if (e.data) (window as any).log = ((window as any).log + e.data).slice(-6000)
     })
   })
+  await w.locator('.sessionTab.selected').click({ button: 'right' })
+  assert.equal(await w.locator('.viewChoice').count(), 0)
+  assert.equal(await w.locator('.bar .sessionTabs').count(), 1)
+  await snap('menu')
   await button('Native CLI').click()
   const terminal = w.locator('.conversation .xterm-rows')
   await terminal.filter({ hasText: /Claude Code|trust|bypass|welcome/i }).waitFor()
@@ -171,12 +497,43 @@ try {
       { cwd, id },
     ),
   )
+  await w.evaluate(() => {
+    ;(window as any).originalTerminal = document.querySelector('.conversation .xterm')
+  })
+  for (let i = 0; i < 2; i++) {
+    await button('View Chat').click()
+    await w.locator('.runtimeNotice').filter({ hasText: 'Native CLI owns input' }).waitFor()
+    assert(!(await prompt.isVisible()))
+    await switchView('Native CLI')
+    await terminal.waitFor()
+    assert(
+      await w.evaluate(
+        () => (window as any).originalTerminal === document.querySelector('.conversation .xterm'),
+      ),
+    )
+  }
+  hold = true
   await cli('native-orbit')
   await wait(() => requests.some((t) => t.includes('native-orbit')))
   assert(requests.some((t) => t.includes('native-orbit') && t.includes('Review the interface')))
-  await w.waitForTimeout(1600)
+  await wait(() => held.length === 1)
+  await switchView('Chat')
+  await w.locator('.runtimeNotice').waitFor()
+  await snap('native-background')
+  assert(!(await prompt.isVisible()))
+  hold = false
+  held.splice(0).forEach((done) => done())
+  await w.locator('.prose').getByText('Native reply synchronized').waitFor()
+  await snap('saved-transcript')
+  await button('Return to Native CLI').click()
+  await terminal.filter({ hasText: 'Native reply synchronized' }).waitFor()
+  assert(
+    await w.evaluate(
+      () => (window as any).originalTerminal === document.querySelector('.conversation .xterm'),
+    ),
+  )
+  assert.equal(requests.filter((t) => t.includes('native-orbit')).length, 1)
   await snap('native')
-  await button('Chat').click()
   await cli('/exit')
   await prompt.waitFor()
   await w.locator('.prose').getByText('Native reply synchronized').waitFor()
@@ -249,7 +606,7 @@ try {
   for (const path of roots.slice(1)) {
     const name = path.split('\\').at(-1)!
     await w.getByTitle('New session in ' + name).click()
-    await w.locator('.bar').getByText(name, { exact: true }).waitFor()
+    await w.locator('.bar').getByTitle(name, { exact: true }).waitFor()
     await send('Project ' + name)
     await w.locator('.working').waitFor()
   }
@@ -272,6 +629,11 @@ try {
   await snap('home')
   assert.deepEqual(errors, [])
   console.log('PASS Five concurrent workspaces, closing active tab, explicit queue', requests.length)
+}
+try {
+  if (panelsTest) await checkPanels()
+  else if (hotfix) await checkHotfix()
+  else await checkUpgrade()
 } catch (e) {
   console.log(
     (await w.evaluate(() => String((window as any).log))).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').slice(-800),

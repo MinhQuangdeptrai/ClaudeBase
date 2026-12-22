@@ -14,6 +14,8 @@ const methods: (keyof API)[] = [
   'fileAction',
   'external',
   'previewFile',
+  'panelAccess',
+  'panelReady',
   'browserBounds',
   'browser',
   'terminalStart',

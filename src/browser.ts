@@ -1,4 +1,5 @@
 import { WebContentsView, session, type BrowserWindow } from 'electron'
+import { pageAction, type PageAction } from './browser-controls'
 import type { Bounds, BrowserAction, BrowserState } from './api'
 
 export function validate(value: string) {
@@ -210,6 +211,71 @@ export class PreviewBrowser {
         w.stop()
         break
     }
+  }
+  async control(input: PageAction, lease: string, check: () => void) {
+    check()
+    if (!this.rect) throw Error('Browser is hidden or blocked. Bring it into view.')
+    if (input.action === 'navigate') {
+      await this.action('go', input.url)
+      check()
+    } else if (['reload', 'back', 'forward'].includes(input.action)) {
+      await this.action(input.action as 'back' | 'forward' | 'reload')
+      return { requested: input.action }
+    }
+    const w = this.view?.webContents
+    for (
+      let i = 0;
+      i < 60 &&
+      w &&
+      !this.failed &&
+      this.view?.webContents === w &&
+      (this.pending || w.isLoadingMainFrame() || !this.view.getVisible());
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      check()
+    }
+    if (
+      !w ||
+      this.view?.webContents !== w ||
+      this.failed ||
+      this.pending ||
+      w.isLoadingMainFrame() ||
+      !this.view.getVisible()
+    )
+      throw Error('Page unavailable or loading. Navigate or retry snapshot.')
+    validate(w.getURL())
+    const url = w.getURL()
+    const code =
+      '(' + pageAction.toString() + ')(' + JSON.stringify(input) + ',' + JSON.stringify(lease) + ')'
+    const result = await w.executeJavaScriptInIsolatedWorld(1367, [{ code }])
+    check()
+    if (result?.error) throw Error(result.error)
+    if (input.action === 'enter' || input.action === 'click') {
+      if (
+        (input.action === 'enter' && !result?.enter) ||
+        this.view?.webContents !== w ||
+        !this.view.getVisible() ||
+        w.getURL() !== url ||
+        w.isLoadingMainFrame()
+      )
+        throw Error('Focus changed.')
+      if (input.action === 'click') {
+        const scale = w.getZoomFactor()
+        const x = Math.round(result.x * scale),
+          y = Math.round(result.y * scale)
+        const { width, height } = this.view.getBounds()
+        if (!(x >= 0 && y >= 0 && x < width && y < height)) throw Error('Control moved outside Browser.')
+        const point = { x, y, button: 'left' as const, clickCount: 1 }
+        w.sendInputEvent({ ...point, type: 'mouseDown' })
+        w.sendInputEvent({ ...point, type: 'mouseUp' })
+        return { dispatched: 'click' }
+      }
+      w.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+      w.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+      return { dispatched: 'enter' }
+    }
+    return result
   }
   close() {
     clearTimeout(this.deadline)

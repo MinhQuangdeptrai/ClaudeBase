@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { useMemo, lazy, Suspense } from 'react'
 import type { NativeLaunch } from './api'
 import { measurements, usePressure } from './performance'
 import { Tabs, Manager, Projects, meta, editMeta, audit, type Tab, type Item } from './Sessions'
@@ -140,7 +140,6 @@ function App() {
   const { low, upgrade } = usePressure()
   const focusTime = useRef(0)
   const pendingGo = useRef(0)
-  const [returning, requestChat] = useState('')
   function recordTabs(list: Tab[]) {
     const safe = list
       .filter((t) => t.saved || cache.get(t.id)?.saved || t.manager)
@@ -199,6 +198,25 @@ function App() {
   const c = open.get(cwd)
   const [computer, setComputer] = useState(() => localStorage.getItem('deskdive.panel') === 'true')
   const panels = usePanels(cwd, p?.roots || emptyRoots)
+  const [access, allowPanels] = useState('')
+  const [requested, showPanel] = useState<Extract<import('./shared').RunEvent, { type: 'panel' }>>()
+  const enabled = !!c && access === c.id
+  useEffect(() => {
+    if (access && c?.id !== access) {
+      void api.panelAccess(access, false)
+      allowPanels('')
+    }
+  }, [c, access])
+  async function toggleAccess() {
+    if (!c) return
+    panels.setMenu(false)
+    const granted = await api.panelAccess(c.id, !enabled)
+    if (granted && elected() !== c) {
+      void api.panelAccess(c.id, false)
+      return
+    }
+    allowPanels(granted ? c.id : '')
+  }
   const git = useWorkspaceGit(
     cwd,
     rev,
@@ -232,6 +250,10 @@ function App() {
   function insertCommand(name: string, isTerminal: boolean) {
     setView('')
     dismiss(true)
+    if (name === 'btw') {
+      draft('/btw ')
+      return
+    }
     if (isTerminal) {
       if (c && /^\/[\w:-]*$/.test(c.draft)) c.draft = ''
       terminal(name)
@@ -302,24 +324,121 @@ function App() {
     }
   }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model' || view === 'Effort', checkEffort])
   const running = [...cache.values()].filter(active)
-  const busy = running.find((x) => x.cwd === cwd)
+  const busy = c?.manager
+    ? active(c)
+      ? c
+      : undefined
+    : running.find((x) => x.cwd === cwd && !x.manager && !x.side)
+  const [tabMenu, showMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!tabMenu) return
+    const close = (e: Event) => {
+      if (!(e.target as HTMLElement)?.closest?.('.viewMenu')) showMenu(null)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [tabMenu])
+  const btw = /^\/btw(?:\s|$)/.test(typed.trim())
+  const secondary = useMemo(
+    () => (c ? (c.secondary ??= Object.assign(chat(c.cwd), { side: true })) : undefined),
+    [c],
+  )
+  const sideLog = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = sideLog.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [secondary?.entries.length, secondary?.status, panels.active?.id])
+  useEffect(() => {
+    if (!requested) return
+    const { id, token, command } = requested
+    const { panel, path, line, scope, draft } = command
+    const reject = () => {
+      void api.panelReady(token, false)
+      showPanel(undefined)
+    }
+    if (!c || c.id !== id || !enabled || !active(c) || view || err || drag || c.status === 'stopping')
+      return reject()
+    if (panel === 'Side Chat' && draft) {
+      if (!secondary || secondary.draft || active(secondary)) return reject()
+      secondary.draft = draft
+    }
+    const arg =
+      panel === 'Files' && path
+        ? JSON.stringify({ path, line })
+        : panel === 'Review'
+          ? JSON.stringify({ path, scope: scope || 'Uncommitted' })
+          : undefined
+    panels.max(false)
+    panels.open(panel, arg)
+    if (panel === 'Review') refresh()
+    const frame = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const visible =
+          document.querySelector('.toolpanel .paneltab.selected button[title]')?.getAttribute('title') ===
+          panel
+        void api.panelReady(token, visible && elected() === c)
+        showPanel(undefined)
+      }),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [requested])
   const current = useRef(cwd)
   current.current = cwd
 
-  const isNative = !!c && native.some((n) => n.chat === c)
+  const ownsTerminal = !!c && native.some((n) => n.chat === c)
+  const isNative = !!c?.nativeView
+  const terminalVisible = ownsTerminal && isNative
+  const readOnly = ownsTerminal || isNative
+  function chatView() {
+    if (!c) return
+    c.nativeView = false
+    c.nativeCommand = undefined
+    paint()
+    if (!ownsTerminal) requestAnimationFrame(() => area.current?.focus())
+  }
+  // ConPTY keeps its own event stream. Chat can only read saved CLI messages.
+  useEffect(() => {
+    if (!c || !ownsTerminal || isNative) return
+    let live = true
+    const sync = () => {
+      if (!live || document.hidden || c.loading || c.nativeRefresh || c.nativeEnding) return
+      c.nativeRefresh = api
+        .stamp(c.cwd, c.id)
+        .then(async (stamp) => {
+          if (live && stamp && (!c.entries.length || stamp !== c.stamp) && !c.loading && !c.nativeEnding) {
+            c.saved = true
+            await read(c)
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          c.nativeRefresh = undefined
+        })
+    }
+    sync()
+    const timer = setInterval(sync, 3000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [c, ownsTerminal, isNative])
   const visibleTabs = tabs.filter((t) => p?.roots.includes(t.cwd))
   function prune() {
     let bytes = 0
-    const size = (x: Chat) => x.entries.reduce((n, e) => n + e.text.length * 2 + 260, 0)
+    const size = (x: Chat) =>
+      x.entries.reduce((n, e) => n + (e.text.length + (e.patch?.length ?? 0)) * 2 + 260, 0)
     for (const x of cache.values()) bytes += size(x)
     for (const [key, x] of cache) {
       if (cache.size <= 12 && bytes < 32 * 1048576) break
       if (
         x === elected() ||
+        x === elected()?.secondary ||
+        x.secondary?.draft ||
+        (x.secondary && active(x.secondary)) ||
         x.loading ||
         active(x) ||
         x.queued ||
-        x.pendingNative != null ||
+        x.nativeView ||
         x.draft ||
         x.files.length ||
         x.photos.length ||
@@ -364,6 +483,7 @@ function App() {
     const id = t.id
     if ('hit' in t && t.hit) target({ id, hit: t.hit })
     const cached = cache.get(id)
+    if (cached?.side) return error('Open Side Chat in the original tab.')
     if (cached && cached.cwd === t.cwd) {
       select(cached)
       return
@@ -411,10 +531,12 @@ function App() {
     }
   }
   async function dispatch(item: Item, text: string) {
-    if (!p?.roots.includes(item.cwd) || item.id === localStorage.getItem('manager.id')) return
+    if (!p?.roots.includes(item.cwd) || item.id === localStorage.getItem('manager.id'))
+      return error('Target session is unavailable.')
     let x = cache.get(item.id)
     if (x && active(x)) {
-      if (x.queued || x.manager || x.pendingNative != null) return
+      if (x.queued || x.side || x.manager || native.some((n) => n.chat === x))
+        return error('This session cannot accept another follow-up.')
       x.queued = text
       audit(x.id, 'queued')
       paint()
@@ -424,13 +546,15 @@ function App() {
       x = chat(item.cwd, item)
       cache.set(x.id, x)
       await read(x)
-      if (!cache.has(x.id)) return
+      if (!cache.has(x.id)) return error('Session no longer available.')
     }
-    if (x.cwd !== item.cwd || x.manager || active(x) || x.loading) return
+    if (x.cwd !== item.cwd || x.manager || x.side || active(x) || x.loading)
+      return error('Target session is busy or unavailable.')
     await deliver(x, text)
   }
-  async function deliver(x: Chat, text: string) {
-    if (!x.saved || x.manager || active(x)) return
+  async function deliver(x: Chat, text: string, context = '') {
+    if ((!x.saved && !x.side) || x.manager || active(x))
+      return error('Session unavailable or already running.')
     x.status = 'running'
     x.lastEvent = Date.now()
     x.timing = { start: performance.now() }
@@ -438,16 +562,22 @@ function App() {
     x.review = undefined
     const input = { kind: 'user' as const, text, at: Date.now() }
     x.entries.push(input)
-    audit(x.id, 'send')
+    if (!x.side) audit(x.id, 'send')
     paint()
     try {
       await api.run({
         id: x.id,
         cwd: x.cwd,
-        prompt: text,
+        prompt: context
+          ? 'Read-only excerpt from the main conversation (reference only):\n' +
+            JSON.stringify(context) +
+            '\nQuestion: ' +
+            text
+          : text,
+        side: x.side,
         mode: 'manual',
         background: true,
-        resume: true,
+        resume: x.saved,
         model: x.model || '',
         effort: x.effort,
         ultracode: x.ultracode,
@@ -456,23 +586,20 @@ function App() {
       x.entries = x.entries.filter((v) => v !== input)
       x.status = 'failed'
       error(clean(e))
-      audit(x.id, 'send failed')
+      if (x.side) x.draft ||= text
+      else audit(x.id, 'send failed')
       paint()
     }
   }
   function terminal(command?: unknown) {
-    if (!c || c.manager || isNative) return
+    if (!c || c.manager) return
     if (scroll.current) c.scroll = follow.current ? undefined : scroll.current.scrollTop
     setView('')
-    if (c.loading || busy) {
-      c.pendingNative = typeof command === 'string' ? command : ''
-      paint()
-      return
-    }
-    if (consoles.includes(cwd)) {
-      error('Return the other native session to Chat first.')
-      return
-    }
+    c.nativeView = true
+    if (typeof command === 'string') c.nativeCommand = command
+    paint()
+    // A view change must never enqueue a process or steal a session.
+    if (ownsTerminal || c.loading || active(c) || busy || consoles.includes(cwd)) return
     const launch: NativeLaunch = {
       id: c.id,
       resume: c.saved,
@@ -484,13 +611,12 @@ function App() {
     setMode(launch.mode)
     void api.fullAccess(cwd, c.id, false)
     setNative((l) =>
-      l.some((n) => n.chat.cwd === cwd)
-        ? l
-        : [...l, { chat: c, launch, command: typeof command === 'string' ? command : undefined }],
+      l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch, command: c.nativeCommand }],
     )
   }
   async function exited(x: Chat, code: number, reason?: string) {
-    requestChat('')
+    x.nativeEnding = true
+    await x.nativeRefresh
     if (code !== 0)
       error(reason ? clean(reason) : 'Native CLI exited · ' + code + '. Check the session before continuing.')
     try {
@@ -514,27 +640,23 @@ function App() {
     } catch (e) {
       error(clean(e))
     } finally {
+      x.nativeEnding = false
+      x.nativeView = false
+      x.nativeCommand = undefined
       setNative((l) => l.filter((n) => n.chat !== x))
       refresh()
     }
   }
-  useEffect(() => {
-    if (c && c.pendingNative != null && !busy && !c.loading && !isNative) {
-      const cmd = c.pendingNative
-      c.pendingNative = undefined
-      terminal(cmd)
-    }
-  }, [c, busy, c?.loading, isNative, c?.pendingNative])
   useLayoutEffect(() => {
     if (!p) return
     if (!measurements.startup) measurements.startup = Math.round(performance.now())
-    if (!c || isNative || c.loading) return
+    if (!c || terminalVisible || c.loading) return
     if (focusTime.current) {
       measurements.switchMs = +(performance.now() - focusTime.current).toFixed(1)
       focusTime.current = 0
     }
     if (scroll.current && c.scroll != null && !follow.current) scroll.current.scrollTop = c.scroll
-  }, [c, c?.loading, p, isNative])
+  }, [c, c?.loading, p, isNative, ownsTerminal])
   useEffect(() => {
     if (!c || jump?.id !== c.id || c.loading || active(c) || isNative) return
     const node = Array.from(scroll.current?.querySelectorAll<HTMLElement>('.turnGroup') || []).find((n) =>
@@ -556,6 +678,10 @@ function App() {
   function select(x: Chat) {
     focusTime.current = performance.now()
     if (c && c !== x) {
+      if (enabled) {
+        void api.panelAccess(c.id, false)
+        allowPanels('')
+      }
       c.panel = panels.active?.id || ''
       c.wide = panels.wide
     }
@@ -694,7 +820,7 @@ function App() {
     }
   }
   async function add(files: File[]) {
-    if (!c || !files.length || active(c)) return
+    if (!c || readOnly || !files.length || active(c)) return
     c.staging++
     paint()
     try {
@@ -719,17 +845,40 @@ function App() {
     previewImage(undefined)
     paint()
   }
+  function sendSide(text: string) {
+    if (!secondary || !c || !text.trim()) return
+    if (active(secondary)) return error('Side Chat is still running.')
+    cache.set(secondary.id, secondary)
+    secondary.model ??= c.model || p?.model
+    const context = secondary.includeContext
+      ? c.entries
+          .filter((e) => !e.parent && !e.buffered && (e.kind === 'user' || e.kind === 'assistant'))
+          .slice(-4)
+          .map((e) => e.kind + ': ' + e.text)
+          .join('\n')
+          .slice(-4000)
+      : ''
+    secondary.includeContext = false
+    void deliver(secondary, text.trim(), context)
+  }
   async function send() {
     const x = c
-    if (
-      !x ||
-      busy ||
-      consoles.includes(cwd) ||
-      x.staging ||
-      x.loading ||
-      (!x.draft.trim() && (!x.photos.length || x.quote))
-    )
+    if (readOnly) return error('Switch to the session owner to send a message.')
+    if (x && btw && secondary) {
+      panels.open('Side Chat')
+      const question = x.draft.trim().slice(4).trim()
+      if (question && active(secondary))
+        return error('Side Chat is running. Your question is still in the composer.')
+      x.draft = ''
+      paint()
+      if (question) sendSide(question)
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.sideChat textarea')?.focus())
       return
+    }
+    if ((x && active(x)) || busy || (consoles.includes(cwd) && !x?.manager))
+      return error('Session or workspace busy. Your draft is preserved.')
+    if (!x || x.staging || x.loading || (!x.draft.trim() && (!x.photos.length || x.quote)))
+      return error('Wait for loading to finish and enter a message.')
     const quote = x.quote
     const prompt = [
       ...(quote
@@ -826,9 +975,17 @@ function App() {
     void api.prefs().then(load)
     void api.info().then(setInfo)
     const off = api.onEvent((e) => {
+      if (e.type === 'panel') {
+        showPanel(e)
+        return
+      }
       const x = cache.get(e.id)
       if (!x) return
       receive(x, e)
+      if (x.side) {
+        if (e.type !== 'delta') paint()
+        return
+      }
       if (e.type === 'delta') return
       if (x.manager && e.type === 'approval') audit(x.id, 'search permission requested')
       if (x.manager && e.type === 'entry' && e.entry.tool === 'mcp__sessions__find')
@@ -878,7 +1035,7 @@ function App() {
           x.sent = undefined
         }
         refresh()
-        if (x === elected()) requestAnimationFrame(() => area.current?.focus())
+        if (x === elected() && !x.nativeView) requestAnimationFrame(() => area.current?.focus())
       }
       paint()
     })
@@ -902,7 +1059,7 @@ function App() {
               const x = cache.get(s.id)
               if (x && x.cwd === cwd) {
                 x.saved = true
-                if (!x.manager) x.title = s.title
+                if (!x.manager && !x.side) x.title = s.title
                 x.stamp ??= s.time
               }
             }
@@ -944,8 +1101,13 @@ function App() {
         return
       }
       if (e.key === 'Escape') {
+        if (tabMenu) {
+          showMenu(null)
+          return
+        }
         if (view) setView('')
         else if (q) query('')
+        else if (c && isNative && !ownsTerminal) chatView()
         else if (c && active(c)) stop()
         else panels.choose('')
       }
@@ -966,18 +1128,18 @@ function App() {
   })
   useLayoutEffect(() => {
     if (scroll.current && follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [c, c?.entries.length, c?.status, c?.approvals.length, c?.review])
+  }, [c, c?.entries.length, c?.status, c?.approvals.length, c?.review, isNative, ownsTerminal])
   useLayoutEffect(() => {
     if (area.current) {
       area.current.style.height = 'auto'
       area.current.style.height = Math.min(136, area.current.scrollHeight) + 'px'
     }
-  }, [c, typed, c?.status, panels.active, panels.width, sidebar])
+  }, [c, typed, c?.status, panels.active, panels.width, sidebar, isNative, ownsTerminal])
   useEffect(() => {
     prune()
   }, [c, c?.entries, c?.entries.length, rev])
   useEffect(() => {
-    if (!c?.saved || active(c) || isNative) return
+    if (!c?.saved || active(c) || readOnly) return
     const check = async () => {
       if (document.hidden || !c.saved || active(c) || c.loading) return
       const stamp = await api.stamp(c.cwd, c.id).catch(() => 0)
@@ -985,24 +1147,24 @@ function App() {
     }
     window.addEventListener('focus', check)
     return () => window.removeEventListener('focus', check)
-  }, [c, c?.status, isNative])
+  }, [c, c?.status, readOnly])
   useEffect(() => {
     if (owner?.id === c?.id && owner?.running !== !!busy) window.dispatchEvent(new Event('desktop-change'))
   }, [busy, owner?.id])
   if (!p) return null
-  const fresh = c && !c.entries.length && !c.loading && !active(c)
+  const fresh = c && !readOnly && !c.entries.length && !c.loading && !active(c)
 
-  const items = list.slice()
+  const items = list.filter((t) => !cache.get(t.id)?.side)
   if (!q)
     for (const x of cache.values())
       if (
+        !x.side &&
         x.cwd === cwd &&
         !items.some((s) => s.id === x.id) &&
         (!x.saved || active(x)) &&
         (x.entries.length || active(x) || x.draft || x.photos.length || x.files.length || x.quote)
       )
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
-  const sessionName = c?.manager ? 'Manager Clawd' : c?.title || 'New session'
   const toggle = (v: string) => {
     if (v === 'Effort') setChecking(!data.initialized)
     setView(view === v ? '' : v)
@@ -1150,7 +1312,7 @@ function App() {
             paint()
           }}
           onKeyDown={(e) => {
-            if (suggestionsForSlash.length && !e.nativeEvent.isComposing && !e.shiftKey) {
+            if (!btw && suggestionsForSlash.length && !e.nativeEvent.isComposing && !e.shiftKey) {
               if (e.key === 'Escape') {
                 e.preventDefault()
                 dismiss(true)
@@ -1223,7 +1385,7 @@ function App() {
             {c.ultracode ? ' · Ultra' : ''}
             <ChevronDown />
           </button>
-          {active(c) ? (
+          {active(c) && !btw ? (
             <button className="send" title="Stop turn (Esc)" onClick={stop}>
               <Square fill="currentColor" />
             </button>
@@ -1232,8 +1394,7 @@ function App() {
               className="send"
               title="Send (Enter)"
               disabled={
-                !!busy ||
-                consoles.includes(cwd) ||
+                (!btw && (!!busy || (!c.manager && consoles.includes(cwd)))) ||
                 !!c.staging ||
                 (!c.draft.trim() && (!c.photos.length || !!c.quote)) ||
                 c.loading ||
@@ -1352,7 +1513,7 @@ function App() {
       <div
         className={'app ' + p.theme + (low ? ' economical' : '')}
         onPaste={(e) => {
-          if (!c || view || !e.clipboardData.files.length) return
+          if (!c || readOnly || view || !e.clipboardData.files.length) return
           e.preventDefault()
           if (active(c)) {
             error('Wait for the turn to finish before attaching images.')
@@ -1362,7 +1523,7 @@ function App() {
         }}
         onDragOver={(e) => {
           e.preventDefault()
-          if (c && !view && !active(c) && e.dataTransfer.types.includes('Files')) setDrag(true)
+          if (c && !readOnly && !view && !active(c) && e.dataTransfer.types.includes('Files')) setDrag(true)
         }}
         onDragLeave={(e) => {
           if (!e.relatedTarget) setDrag(false)
@@ -1371,7 +1532,7 @@ function App() {
           e.preventDefault()
           setDrag(false)
           if (!e.dataTransfer.files.length) return
-          if (c && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
+          if (c && !readOnly && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
           else error('Open an idle conversation to add images.')
         }}
       >
@@ -1427,7 +1588,7 @@ function App() {
                   className="icon"
                   title="Refresh sessions"
                   onClick={() => {
-                    if (c?.saved && !active(c) && !isNative) void read(c)
+                    if (c?.saved && !active(c) && !readOnly) void read(c)
                     refresh()
                   }}
                 >
@@ -1478,16 +1639,59 @@ function App() {
                 <PanelLeft />
               </button>
             )}
-            <button onClick={() => toggle('Projects')}>
+            <button
+              className="icon"
+              title={cwd ? basename(cwd) : 'Workspace'}
+              aria-label="Projects"
+              onClick={() => toggle('Projects')}
+            >
               <Folder />
-              {cwd ? basename(cwd) : 'Workspace'}
-              <ChevronDown />
             </button>
-            <span>/</span>
-            <b className="truncate">{sessionName}</b>
+            {c && (
+              <Tabs
+                context={async (t, x, y) => {
+                  if (t.id !== c.id) await go(t)
+                  showMenu({ id: t.id, x: Math.min(x, window.innerWidth - 230), y })
+                }}
+                current={c}
+                cache={cache}
+                paint={paint}
+                tabs={visibleTabs}
+                change={setTabs}
+                go={go}
+                close={closeTab}
+                create={start}
+              />
+            )}
+            {c && tabMenu?.id === c.id && (
+              <div
+                className="tabMenu viewMenu"
+                style={{ left: tabMenu.x, top: tabMenu.y }}
+                onClick={() => showMenu(null)}
+              >
+                <button
+                  aria-pressed={!isNative && !(c.manager && dashboard)}
+                  onClick={() => {
+                    if (c.manager) manage(false)
+                    else chatView()
+                  }}
+                >
+                  Chat
+                </button>
+                {!c.manager ? (
+                  <button aria-pressed={isNative} title="Open native Claude Code" onClick={terminal}>
+                    Native CLI
+                  </button>
+                ) : (
+                  <button aria-pressed={dashboard} onClick={() => manage(true)}>
+                    Sessions
+                  </button>
+                )}
+              </div>
+            )}
             {c?.saved && (
               <button
-                disabled={!!busy}
+                disabled={!!busy || readOnly}
                 title="Rename session"
                 className="icon"
                 onClick={() => toggle('Rename session')}
@@ -1495,7 +1699,7 @@ function App() {
                 <Pencil />
               </button>
             )}
-            <div className="spacer" />
+            {!c && <div className="spacer" />}
             {cwd && (
               <>
                 <PanelButtons panels={panels} count={git?.changes.length || 0} refresh={refresh} />
@@ -1506,41 +1710,6 @@ function App() {
             <div className={'conversation ' + (!cwd ? 'welcome' : '')}>
               {c && (
                 <>
-                  <Tabs
-                    current={c}
-                    cache={cache}
-                    paint={paint}
-                    tabs={visibleTabs}
-                    change={setTabs}
-                    go={go}
-                    close={closeTab}
-                    create={start}
-                  />
-                  <div className="viewChoice">
-                    <button
-                      aria-pressed={!isNative}
-                      onClick={() => {
-                        if (isNative) requestChat(c.id)
-                        else if (c.pendingNative != null) {
-                          c.pendingNative = undefined
-                          paint()
-                        }
-                      }}
-                    >
-                      Chat
-                    </button>
-                    {!c.manager ? (
-                      <button aria-pressed={isNative} title="Open native Claude Code" onClick={terminal}>
-                        Native CLI
-                      </button>
-                    ) : (
-                      <button aria-pressed={dashboard} onClick={() => manage(!dashboard)}>
-                        Sessions
-                      </button>
-                    )}
-                    {c.pendingNative != null && <small>Waiting for turn · Chat cancels handoff</small>}
-                    {returning === c.id && <small>Use /exit in Claude Code to release this session.</small>}
-                  </div>
                   {c.manager && dashboard && (
                     <Manager
                       roots={p.roots}
@@ -1565,13 +1734,47 @@ function App() {
                     cwd={n.chat.cwd}
                     native={n.launch}
                     command={n.command}
-                    visible={n.chat === c}
+                    visible={n.chat === c && isNative}
+                    onChat={chatView}
                     onClose={() => {}}
                     onExit={(code, msg) => void exited(n.chat, code, msg)}
                   />
                 </Suspense>
               ))}
-              {isNative ? null : c?.manager && dashboard ? (
+              {c && readOnly && !terminalVisible && (
+                <div className="runtimeNotice">
+                  <strong>{isNative ? 'Native CLI' : 'Chat'} · Read-only</strong>
+                  <span>
+                    {ownsTerminal
+                      ? 'Native CLI owns input · Saved transcript'
+                      : active(c)
+                        ? 'Chat owns input · ' +
+                          (c.approvals.length
+                            ? 'Permission required'
+                            : c.status === 'stopping'
+                              ? 'Stopping'
+                              : 'Live SDK events')
+                        : busy || consoles.includes(cwd)
+                          ? 'Workspace in use'
+                          : c.loading
+                            ? 'Loading transcript'
+                            : 'Chat transcript · No terminal running'}
+                  </span>
+                  {!ownsTerminal && (
+                    <button onClick={chatView}>
+                      {c.approvals.length ? 'Review in Chat' : 'Back to Chat'}
+                    </button>
+                  )}
+                  {ownsTerminal ? (
+                    <button onClick={terminal}>Return to Native CLI</button>
+                  ) : (
+                    !busy &&
+                    !c.loading &&
+                    !consoles.includes(cwd) && <button onClick={terminal}>Start interactive CLI</button>
+                  )}
+                </div>
+              )}
+              {terminalVisible ? null : c?.manager && dashboard ? (
                 <div className="dock">
                   {c.approvals[0] && <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />}
                   {composer}
@@ -1627,6 +1830,7 @@ function App() {
                         onScroll={(e) => {
                           const s = e.currentTarget
                           follow.current = s.scrollHeight - s.scrollTop - s.clientHeight < 72
+                          c.scroll = follow.current ? undefined : s.scrollTop
                         }}
                       >
                         <div className="inner">
@@ -1637,19 +1841,20 @@ function App() {
                             </button>
                           )}
                           {c.loading && <small>Loading history…</small>}
-                          <ReplySelection
-                            key={c.id}
-                            attach={(q) => {
-                              c.quote = q
-                              paint()
-                              area.current?.focus()
-                            }}
-                          />
+                          {!readOnly && (
+                            <ReplySelection
+                              key={c.id}
+                              attach={(q) => {
+                                c.quote = q
+                                paint()
+                                area.current?.focus()
+                              }}
+                            />
+                          )}
                           <Messages
                             status={c.status}
                             agents={c.agents}
                             rows={c.entries}
-                            turn={c.review}
                             running={
                               active(c) && !c.approvals.length && !c.waiting && c.status !== 'stopping'
                             }
@@ -1689,17 +1894,23 @@ function App() {
                       </div>
                       <Navigator chat={c} scroll={scroll} />
                     </div>
-                    <div className="dock">
-                      {c.approvals[0] && (
-                        <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />
-                      )}
-                      {composer}
-                    </div>
+                    {!ownsTerminal && (
+                      <div
+                        className="dock"
+                        style={isNative ? { display: 'none' } : undefined}
+                        inert={isNative}
+                      >
+                        {c.approvals[0] && (
+                          <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />
+                        )}
+                        {composer}
+                      </div>
+                    )}
                   </>
                 )
               )}
-              {!isNative && consoles.includes(cwd) && (
-                <small className="busy">Exit Native CLI in this project to continue here.</small>
+              {!readOnly && !c?.manager && consoles.includes(cwd) && (
+                <small className="busy">Another Native CLI owns this workspace.</small>
               )}
               {busy && busy !== c && (
                 <button className="busy" onClick={() => select(busy)}>
@@ -1709,6 +1920,96 @@ function App() {
             </div>
             {cwd && (
               <Panel
+                access={enabled}
+                toggleAccess={
+                  !enabled && (!c || c.manager || readOnly || owner || mode === 'plan')
+                    ? undefined
+                    : toggleAccess
+                }
+                sideChat={
+                  secondary && (
+                    <section className="sideChat" key={secondary.id}>
+                      <small>Read-only · No tools</small>
+                      <div ref={sideLog} className="sideLog">
+                        {!secondary.entries.length && (
+                          <p>Ask a question without interrupting the main task.</p>
+                        )}
+                        <Messages
+                          rows={secondary.entries}
+                          status={secondary.status}
+                          running={active(secondary)}
+                          count={secondary.entries.length}
+                          cwd={cwd}
+                          session={secondary.id}
+                          zoom={zoom}
+                        />
+                        {active(secondary) && <Progress chat={secondary} />}
+                      </div>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!secondary.includeContext}
+                          onChange={(e) => {
+                            secondary.includeContext = e.target.checked
+                            paint()
+                          }}
+                        />{' '}
+                        Include recent main messages once (up to 4,000 characters)
+                      </label>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          if (!active(secondary)) {
+                            const text = secondary.draft
+                            secondary.draft = ''
+                            sendSide(text)
+                            paint()
+                          }
+                        }}
+                      >
+                        <textarea
+                          aria-label="Side question"
+                          placeholder="Ask a side question…"
+                          value={secondary.draft}
+                          onChange={(e) => {
+                            secondary.draft = e.target.value
+                            paint()
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              if (active(secondary)) error('Side Chat is running. Draft preserved.')
+                              else e.currentTarget.form?.requestSubmit()
+                            }
+                          }}
+                        />
+                        {active(secondary) ? (
+                          <button
+                            key="stop"
+                            type="button"
+                            title="Stop Side Chat"
+                            onClick={() => {
+                              secondary.status = 'stopping'
+                              paint()
+                              void api.stop(secondary.id)
+                            }}
+                          >
+                            <Square />
+                          </button>
+                        ) : (
+                          <button
+                            key="send"
+                            className="send"
+                            title="Send side question"
+                            disabled={!secondary.draft.trim()}
+                          >
+                            <ArrowUp />
+                          </button>
+                        )}
+                      </form>
+                    </section>
+                  )
+                }
                 git={git}
                 panels={panels}
                 cwd={cwd}
@@ -1732,6 +2033,7 @@ function App() {
                     turn={c?.review}
                     git={git}
                     rev={rev}
+                    command={panels.tabs.find((t) => t.kind === 'Review' && t.cwd === cwd)?.command}
                     request={panels.tabs.find((t) => t.kind === 'Review' && t.cwd === cwd)?.request}
                     refresh={refresh}
                     ask={() => {
@@ -1763,6 +2065,12 @@ function App() {
                 {basename(cwd)}
               </button>
             )}
+            {enabled && (
+              <button className="panelAccess" title="Revoke panel access" onClick={toggleAccess}>
+                <Globe />
+                {ownsTerminal || mode === 'plan' || owner ? 'Panel access paused ×' : 'Panel control on ×'}
+              </button>
+            )}
             <div className="spacer" />
             {c && (
               <Context
@@ -1774,6 +2082,7 @@ function App() {
                 open={view === 'Context'}
                 canCompact={
                   !!c.saved &&
+                  !readOnly &&
                   !busy &&
                   !c.loading &&
                   !c.staging &&

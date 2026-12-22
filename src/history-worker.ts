@@ -145,7 +145,7 @@ async function page(messages: Transcript, offset: number): Promise<History> {
     if (!row.length) continue
     for (const e of row) e.uuid = m.uuid
     groups.push(row)
-    for (const item of row) size += item.text.length
+    for (const item of row) size += item.text.length + (item.patch?.length ?? 0)
   }
   return {
     entries: groups.reverse().flat(),

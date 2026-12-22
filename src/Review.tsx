@@ -1,3 +1,4 @@
+import { InlineDiff } from './InlineDiff'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, FileCode2, RefreshCw, ScanSearch } from 'lucide-react'
 import type { Change, Git } from './shared'
@@ -32,6 +33,7 @@ export function Review({
   refresh,
   ask,
   rev,
+  command,
   request,
 }: {
   visible?: boolean
@@ -41,6 +43,7 @@ export function Review({
   refresh: () => void
   ask: () => void
   rev: number
+  command?: string
   request?: number
 }) {
   const [scope, select] = useState(request ? 'Last turn' : 'Uncommitted')
@@ -49,10 +52,11 @@ export function Review({
   const [branch, setBranch] = useState<Git>()
   useEffect(() => {
     if (request) {
-      select('Last turn')
-      setFile('')
+      const target = command?.startsWith('{') ? JSON.parse(command) : undefined
+      select(target?.scope || 'Last turn')
+      setFile(target?.path || '')
     }
-  }, [request])
+  }, [request, command])
   useEffect(() => {
     if (!visible || scope !== 'Branch') return
     let valid = true
@@ -150,18 +154,7 @@ export function Review({
               </button>
             )}
           </header>
-          <pre>
-            {patch.split('\n').map((l, i) => (
-              <div
-                key={i}
-                className={
-                  l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : l.startsWith('@@') ? 'hunk' : ''
-                }
-              >
-                {l || ' '}
-              </div>
-            ))}
-          </pre>
+          <InlineDiff file={file} patch={patch} />
         </>
       )}
     </section>

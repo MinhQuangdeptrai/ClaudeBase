@@ -3,6 +3,9 @@ import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
   model?: string
   mode?: import('./shared').Run['mode']
+  secondary?: Chat
+  includeContext?: boolean
+  side?: boolean
   manager?: boolean
   queued?: string
   stamp?: number
@@ -10,7 +13,10 @@ export type Chat = {
   wide?: boolean
   scroll?: number
   lastEvent?: number
-  pendingNative?: string
+  nativeView?: boolean
+  nativeCommand?: string
+  nativeEnding?: boolean
+  nativeRefresh?: Promise<void>
   plain?: string[]
   timing?: { start: number; first?: number; delta?: number; end?: number }
   effort?: import('./shared').Effort

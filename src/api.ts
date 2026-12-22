@@ -49,6 +49,8 @@ export interface API {
   fileAction(cwd: string, path: string, action: 'default' | 'with' | 'save' | 'reveal'): Promise<void>
   external(url: string): Promise<void>
   previewFile(cwd: string, path: string): Promise<FilePreview>
+  panelAccess(id: string, enabled: boolean): Promise<boolean>
+  panelReady(token: string, ok: boolean): Promise<void>
   browserBounds(bounds: Bounds | null): Promise<void>
   browser(action: BrowserAction, url?: string): Promise<void>
   onBrowser(cb: (state: BrowserState) => void): () => void
