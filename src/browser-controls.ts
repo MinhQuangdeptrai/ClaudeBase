@@ -3,7 +3,7 @@ export type PageAction = Exclude<PanelCommand, { panel: string }>
 
 // Serialized as a fixed function for Electron's isolated world. Never evaluate model/page code.
 export function pageAction(input: PageAction, lease: string) {
-  type Target = { el: HTMLElement; signature: string }
+  type Target = { el: HTMLElement; signature: string; form: HTMLFormElement | null }
   const state = globalThis as typeof globalThis & { targets?: Map<string, Target>; lease?: string }
   const usable = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect()
@@ -43,8 +43,22 @@ export function pageAction(input: PageAction, lease: string) {
     )
       .trim()
       .slice(0, 120)
-  const signature = (el: HTMLElement) =>
-    JSON.stringify([location.href, el.tagName, el.getAttribute('type'), el.getAttribute('href'), label(el)])
+  const owner = (el: HTMLElement) => (field(el) || el instanceof HTMLButtonElement ? el.form : null)
+  const signature = (el: HTMLElement) => {
+    const form = owner(el)
+    return JSON.stringify([
+      location.href,
+      el.tagName,
+      el.getAttribute('type'),
+      el.getAttribute('href'),
+      label(el),
+      el.getAttribute('name'),
+      el.getAttribute('formaction'),
+      el.getAttribute('formmethod'),
+      form?.getAttribute('action'),
+      form?.getAttribute('method'),
+    ])
+  }
   if ('ref' in input) {
     const target = state.lease === lease && state.targets?.get(input.ref)
     if (
@@ -52,6 +66,7 @@ export function pageAction(input: PageAction, lease: string) {
       !target.el.isConnected ||
       !usable(target.el) ||
       sensitive(target.el) ||
+      owner(target.el) !== target.form ||
       signature(target.el) !== target.signature ||
       target.el.matches(':disabled,[aria-disabled=true]')
     )
@@ -67,7 +82,7 @@ export function pageAction(input: PageAction, lease: string) {
       return { x, y }
     }
     if (input.action === 'select' && el instanceof HTMLSelectElement) {
-      const option = Array.from(el.options).find((o) => !o.disabled && o.label === input.text)
+      const option = Array.from(el.options).find((o) => !o.matches(':disabled') && o.label === input.text)
       if (!option) return { error: 'Option unavailable' }
       el.selectedIndex = option.index
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -79,7 +94,10 @@ export function pageAction(input: PageAction, lease: string) {
       !el.readOnly
     ) {
       el.focus()
-      if (input.action === 'enter') return { enter: document.activeElement === el }
+      if (input.action === 'enter') {
+        state.targets?.clear()
+        return { enter: document.activeElement === el }
+      }
       if (input.action !== 'fill' || typeof input.text !== 'string') return { error: 'Text required' }
       el.value = input.text
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -114,7 +132,7 @@ export function pageAction(input: PageAction, lease: string) {
       usable(node)
     ) {
       const ref: string = prefix + '-' + controls.length
-      targets.set(ref, { el: node, signature: signature(node) })
+      targets.set(ref, { el: node, signature: signature(node), form: owner(node) })
       controls.push({
         ref,
         role: node.getAttribute('role') || node.getAttribute('type') || node.localName,

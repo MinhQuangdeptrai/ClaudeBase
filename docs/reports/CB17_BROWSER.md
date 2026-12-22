@@ -1,0 +1,9 @@
+# Embedded browser verification
+
+**FAIL → PASS**. The isolated guest test reproduced three cases where the old implementation returned no error. A button could switch forms while retaining a valid reference, a disabled option group could be selected, and the same Enter reference could be dispatched twice. References now check form identity and submission attributes. Option selection respects inherited disabled state. Enter consumes the snapshot like click.
+
+**PASS**. Run `node tests/browser.mjs release/ClaudeBase-1.7-rc1/ClaudeBase.exe` with Node 26.13.1. Playwright launched the packaged host with a disposable profile and a loopback HTTP fixture. Coverage includes delayed content, multiple forms, changed form owner, replaced DOM nodes, invalid and cross-lease references, password exclusion, fill, Enter preparation, disabled options, scrolling, Back/Forward, redirects, reload, guest cookies, resize, popup denial, interrupted navigation, failed load, guest renderer crash, retry and disposal. The control checks serialize the source pageAction directly into the isolated guest world. They do not test MCP transport or send model requests. Typecheck, Prettier and whitespace checks passed.
+
+**SKIPPED**. Retained the native sandboxed WebContentsView and a single visible guest. The foreground panel grant checks ownership and rejects concurrent commands. Multiple independent web tabs would need per-tab grants and separate view lifetime management. Opening external automation browsers or exposing a debug port would change the target boundary.
+
+**NOT VERIFIED** by this suite. Real provider calls, third-party sites, screenshot disclosure and cross-frame interaction. Snapshots are bounded visible DOM summaries, not full accessibility trees. Dynamic pages can still move controls between hit testing and native dispatch.
