@@ -36,6 +36,7 @@ export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').inst
   result: string
 }
 export interface API {
+  telemetry(action: 'queued' | 'dropped' | 'dispatched' | 'error' | 'rejection', id?: string): Promise<void>
   ping(): Promise<void>
   doctor(cwd: string): ReturnType<typeof import('./maintenance').doctor>
   maintenance(action: 'info' | 'check' | 'update' | 'notes'): Promise<Maintenance>

@@ -1,3 +1,4 @@
+import { trace } from './telemetry'
 import { WebContentsView, session, type BrowserWindow } from 'electron'
 import { pageAction, type PageAction } from './browser-controls'
 import type { Bounds, BrowserAction, BrowserState } from './api'
@@ -83,7 +84,16 @@ export class PreviewBrowser {
     }
     this.window.webContents.send('browser', state)
   }
+  health() {
+    return {
+      open: !!this.view,
+      visible: !!this.view?.getVisible(),
+      loading: !!this.pending,
+      failed: !!this.failed,
+    }
+  }
   private create() {
+    trace('browser', 'open')
     const s = session.fromPartition('preview', { cache: false })
     s.setPermissionCheckHandler(() => false)
     s.setPermissionRequestHandler((_w, _k, cb) => cb(false))
@@ -132,6 +142,7 @@ export class PreviewBrowser {
       clearTimeout(this.deadline)
       this.deadline = setTimeout(() => {
         if (this.view !== v || !this.pending) return
+        trace('browser', 'timeout')
         this.failed = { url: this.pending, message: 'The server did not respond within 30 seconds.' }
         this.pending = ''
         w.stop()
@@ -149,6 +160,7 @@ export class PreviewBrowser {
     w.on('page-title-updated', () => this.update())
     w.on('did-navigate', (_e, _url, status) => {
       if (this.view !== v) return
+      trace('browser', 'loaded')
       this.status = status
       clearTimeout(this.deadline)
       this.pending = ''
@@ -158,11 +170,13 @@ export class PreviewBrowser {
     w.on('did-fail-load', (_e, code, desc, url, main) => {
       if (!main || code === -3 || this.view !== v) return
       clearTimeout(this.deadline)
+      trace('browser', 'failure', { exitCode: code })
       this.failed = { url, message: desc || 'Page failed to load.' }
       this.update()
     })
     w.on('render-process-gone', (_e, details) => {
       if (this.view !== v) return
+      trace('browser', 'crash', { exitCode: details.exitCode })
       const url = this.pending || w.getURL()
       this.close()
       if (url) {
@@ -278,6 +292,7 @@ export class PreviewBrowser {
     return result
   }
   close() {
+    if (this.view) trace('browser', 'close')
     clearTimeout(this.deadline)
     this.status = undefined
     this.popup = undefined

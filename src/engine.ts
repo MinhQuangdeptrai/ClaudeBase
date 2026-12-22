@@ -1,3 +1,4 @@
+import { trace } from './telemetry'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -66,6 +67,7 @@ type Answer = (allow: boolean, answers?: Record<string, string>) => void
 type End = Extract<EventData, { type: 'end' }>
 type Send = (event: EventData) => void
 interface Turn {
+  sessionId?: string
   abort: AbortController
   requests: Map<string, Answer>
   done?: Promise<void>
@@ -171,6 +173,19 @@ function launch(turn: Turn, { command, args, cwd, env, signal }: SpawnOptions) {
     { cwd, env, signal, windowsHide: true, stdio: 'pipe', shell: false },
   )
   turn.child = child
+  const fields = { sessionId: turn.sessionId, correlationId: randomUUID() }
+  const start = Date.now()
+  child.once('spawn', () => trace('cli', 'spawn', fields))
+  child.once('error', (error) =>
+    trace('cli', turn.abort.signal.aborted ? 'cancel' : 'error', { ...fields, error }),
+  )
+  child.once('close', (code) =>
+    trace('cli', code !== 0 && !turn.abort.signal.aborted ? 'failure' : 'exit', {
+      ...fields,
+      exitCode: code,
+      durationMs: Date.now() - start,
+    }),
+  )
   turn.exited = new Promise((resolve) => child.once('close', () => resolve()))
   // Classify common early exits without retaining or forwarding raw stderr.
   child.stderr.setEncoding('utf8')
@@ -259,6 +274,7 @@ export class Engine {
     if (this.closing) throw Error('ClaudeBase is closing.')
     if (this.active.has(run.id)) throw Error('This session is already running.')
     const turn: Turn = { abort: new AbortController(), requests: new Map() }
+    turn.sessionId = run.id
     this.active.set(run.id, turn)
     turn.done = this.execute(turn, run, panels)
   }

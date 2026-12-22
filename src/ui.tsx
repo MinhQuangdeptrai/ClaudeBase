@@ -68,6 +68,12 @@ import { Clawd, Motion } from './Clawd'
 import type { Catalog } from './catalog'
 
 const api = window.base
+window.addEventListener('error', () => {
+  void api.telemetry('error').catch(() => {})
+})
+window.addEventListener('unhandledrejection', () => {
+  void api.telemetry('rejection').catch(() => {})
+})
 const emptyRoots: string[] = []
 const cache = new Map<string, Chat>()
 const open = new Map<string, Chat>()
@@ -1005,8 +1011,10 @@ function App() {
         x.queued = undefined
         editMeta(x.id, { state: e.status, time: Date.now() })
         if (queued) {
-          if (e.status === 'done') void deliver(x, queued)
-          else {
+          if (e.status === 'done') {
+            audit(x.id, 'dispatched')
+            void deliver(x, queued)
+          } else {
             audit(x.id, 'queue cancelled')
             error('Follow-up cancelled because the preceding turn did not complete.')
           }

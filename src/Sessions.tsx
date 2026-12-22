@@ -22,6 +22,15 @@ export function editMeta(id: string, values: Meta) {
   localStorage.setItem('session.meta', JSON.stringify(meta))
 }
 export function audit(id: string, action: string) {
+  if (
+    action === 'queued' ||
+    action === 'dispatched' ||
+    action === 'queue cancelled' ||
+    action === 'drop queue'
+  )
+    void window.base
+      .telemetry(action === 'queued' || action === 'dispatched' ? action : 'dropped', id)
+      .catch(() => {})
   const log = JSON.parse(localStorage.getItem('manager.audit') || '[]')
   localStorage.setItem(
     'manager.audit',

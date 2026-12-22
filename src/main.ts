@@ -1,3 +1,5 @@
+import { startLog, trace } from './telemetry'
+import { serveDiagnostics } from './diagnostic-pipe'
 import { freemem } from 'node:os'
 import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
 import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
@@ -165,7 +167,13 @@ async function available(cwd: string, id: string, independent = false) {
   )
 }
 const state = new Map<string, { time: number; status: string; waiting: Set<string> }>()
+const tasks = new Map<string, string>()
+const queued = new Map<string, string>()
 function event(e: RunEvent) {
+  if (['init', 'approval', 'resolved', 'waiting', 'end'].includes(e.type)) {
+    trace('session', e.type === 'end' ? e.status : e.type, { sessionId: e.id, taskId: tasks.get(e.id) })
+    if (e.type === 'end') tasks.delete(e.id)
+  }
   if (e.type !== 'review') {
     const entry = state.get(e.id) || { status: 'running', time: Date.now(), waiting: new Set<string>() }
     entry.time = Date.now()
@@ -306,6 +314,16 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   fileIds: (cwd, paths) => fileIds(root(cwd), projectPaths(paths)),
   listFiles: (cwd, path) => listFiles(root(cwd), text(path, 32768)),
   previewFile: (cwd, path) => previewFile(root(cwd), text(path, 32768)),
+  async telemetry(action, id) {
+    if (action === 'error' || action === 'rejection') {
+      trace('renderer', action)
+      return
+    }
+    check(id && uuid(id) && ['queued', 'dispatched', 'dropped'].includes(action))
+    if (action === 'queued') queued.set(id, randomUUID())
+    trace('queue', action, { sessionId: id, taskId: queued.get(id) })
+    if (action !== 'queued') queued.delete(id)
+  },
   async panelReady(token, ok) {
     openings.get(uuid(token))?.(ok === true)
   },
@@ -732,6 +750,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(r.thinking === undefined || r.thinking === 'adaptive' || r.thinking === 'disabled')
     check(!starting.has(uuid(id)), 'Session busy.')
     starting.add(id)
+    let previousInterrupted: string | undefined
+    let previousSelected: string | undefined
     let reserved = false
     try {
       const independent = r.manager === true || r.side === true
@@ -743,6 +763,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
         busy.set(cwd, id)
       }
+      previousInterrupted = prefs.interrupted[cwd]
+      previousSelected = prefs.selected[cwd]
       reserved = true
       // A fresh UUID is passed as --session-id. Only explicit resumes may
       // attach to a transcript. A miss makes the SDK scan other worktrees.
@@ -758,6 +780,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
       if (!independent) review.track(cwd, id)
+      tasks.set(id, randomUUID())
+      trace('session', 'start', { sessionId: id, taskId: tasks.get(id) })
       state.set(id, { time: Date.now(), status: 'running', waiting: new Set() })
       await engine.run(
         {
@@ -778,11 +802,21 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         !independent && !r.background && !desk && mode !== 'plan' ? panelControl(cwd, id) : undefined,
       )
     } catch (err) {
+      if (reserved) {
+        trace('session', 'failed', { sessionId: id, taskId: tasks.get(id), error: err })
+        tasks.delete(id)
+        state.delete(id)
+      }
       if (reserved && !readers.delete(id)) review.cancel(id)
       if (desk?.id === id) desk = undefined
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
-        delete prefs.interrupted[cwd]
+        if (previousInterrupted) prefs.interrupted[cwd] = previousInterrupted
+        else delete prefs.interrupted[cwd]
+        if (prefs.selected[cwd] === id) {
+          if (previousSelected) prefs.selected[cwd] = previousSelected
+          else delete prefs.selected[cwd]
+        }
         save()
       }
       throw err
@@ -792,6 +826,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     }
   },
   async stop(id) {
+    trace('session', 'cancel', { sessionId: id, taskId: tasks.get(id) })
     if (panelGrant?.id === id) panelGrant = { id, key: randomUUID() }
     if (starting.has(id)) cancelled.add(id)
     engine.stop(uuid(id))
@@ -806,6 +841,14 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
+  const dir = join(app.getPath('userData'), 'diagnostics')
+  const log = startLog(dir)
+  trace('app', 'start')
+  for (const id of Object.values(prefs.interrupted)) trace('session', 'interrupted', { sessionId: id })
+  process.on('uncaughtExceptionMonitor', (error) => trace('app', 'exception', { error }))
+  process.on('unhandledRejection', (error) => trace('app', 'rejection', { error }))
+  process.on('exit', () => log.flush())
+  let disconnect: (() => void) | undefined
   app.on('second-instance', () => {
     if (win?.isMinimized()) win.restore()
     win?.focus()
@@ -849,7 +892,46 @@ else {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (e) => e.preventDefault())
     win.webContents.session.setPermissionRequestHandler((_w, _p, cb) => cb(false))
-    win.webContents.on('render-process-gone', () => app.quit())
+    win.webContents.on('render-process-gone', (_e, d) => {
+      trace('renderer', 'crash', { exitCode: d.exitCode })
+      app.quit()
+    })
+    win.webContents.on('did-finish-load', () => trace('renderer', 'ready'))
+    win.webContents.on('did-fail-load', () => trace('renderer', 'failure'))
+    disconnect = serveDiagnostics(
+      dir,
+      async () => {
+        const m = await api.diagnostics()
+        return {
+          version: app.getVersion(),
+          processes: m.processes,
+          cpu: m.cpu,
+          memoryMiB: m.memory,
+          cli: m.cli,
+          queued: queued.size,
+          active: [...tasks.keys()].slice(0, 40),
+          browser: browser.health(),
+        }
+      },
+      async () => {
+        if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return
+        const picture = await win.webContents.capturePage()
+        if (picture.isEmpty()) return
+        const jpg = picture.resize({ width: Math.min(1024, picture.getSize().width) }).toJPEG(70)
+        if (jpg.length > 360000) return
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'warning',
+          buttons: ['Cancel', 'Share once'],
+          defaultId: 0,
+          cancelId: 0,
+          message: 'Share a ClaudeBase screenshot with the local diagnostics client?',
+          detail:
+            'This image may include private messages, code and secrets. Share only if you requested this and the entire window is safe to disclose.',
+        })
+        if (response === 1) return jpg.toString('base64')
+      },
+    )
+    trace('app', 'ready')
     for (const [k, fn] of Object.entries(api))
       ipcMain.handle(k, async (e, ...args) => {
         check(
@@ -857,7 +939,20 @@ else {
             e.senderFrame === win.webContents.mainFrame &&
             e.senderFrame?.url === pathToFileURL(page).href,
         )
-        return Reflect.apply(fn, null, args)
+        const started = performance.now()
+        const sessionId = k === 'run' ? args[0]?.id : ['stop', 'approve'].includes(k) ? args[0] : undefined
+        const fields = { method: k, correlationId: randomUUID(), sessionId }
+        const frequent = ['browserBounds', 'terminalInput', 'terminalResize', 'ping', 'telemetry'].includes(k)
+        if (!frequent) trace('ipc', 'request', fields)
+        try {
+          const result = await Reflect.apply(fn, null, args)
+          const durationMs = Math.round(performance.now() - started)
+          if (!frequent || durationMs > 250) trace('ipc', 'response', { ...fields, durationMs })
+          return result
+        } catch (error) {
+          trace('ipc', 'failure', { ...fields, durationMs: Math.round(performance.now() - started), error })
+          throw error
+        }
       })
     win.loadFile(page)
   })
@@ -865,11 +960,14 @@ else {
     if (quitting) return
     e.preventDefault()
     quitting = true
+    disconnect?.()
+    trace('app', 'quit')
     ptys.shutdown()
     engine.shutdown().finally(() => {
       try {
         images?.cleanup()
       } finally {
+        log.flush()
         app.exit()
       }
     })
