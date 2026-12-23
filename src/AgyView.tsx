@@ -259,7 +259,11 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
     },
     sidebar: cwd && (
       <div className="agyList">
-        <button title="New AGY session" className="row" onClick={() => window.dispatchEvent(new Event('new-agy'))}>
+        <button
+          title="New AGY session"
+          className="row"
+          onClick={() => window.dispatchEvent(new Event('new-agy'))}
+        >
           <Orbit />
           New AGY session
           <Plus />
@@ -447,8 +451,36 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                   <div className="spacer" />
                   <RuntimeSelector
                     runtime="agy"
+                    disabled={locked || !t.native}
                     select={(runtime) => {
-                      if (runtime === 'claude') hide()
+                      if (runtime !== 'claude' || !t.native || locked) return
+                      if (t.photos.length) {
+                        t.error = 'Remove staged images before linking this legacy session.'
+                        paint()
+                        return
+                      }
+                      const adopt = crypto.randomUUID()
+                      const execution = crypto.randomUUID()
+                      t.execution = execution
+                      paint()
+                      void api
+                        .agyRun({ id: t.id, execution, cwd: t.cwd, adopt })
+                        .then(() => {
+                          threads.delete(t.id)
+                          hide()
+                          window.dispatchEvent(
+                            new CustomEvent('legacy-linked', {
+                              detail: { id: adopt, cwd: t.cwd, draft: t.draft },
+                            }),
+                          )
+                        })
+                        .catch((e) => {
+                          t.error = reason(e)
+                        })
+                        .finally(() => {
+                          t.execution = undefined
+                          paint()
+                        })
                     }}
                   />
                   <button

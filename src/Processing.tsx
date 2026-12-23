@@ -3,7 +3,8 @@ import type { Chat } from './state'
 import type { Usage } from './shared'
 export function Progress({ chat }: { chat: Chat }) {
   const [now, tick] = useState(Date.now)
-  const paused = chat.approvals.length > 0 || chat.status === 'stopping' || chat.waiting
+  const paused =
+    !!chat.agyPermission || chat.approvals.length > 0 || chat.status === 'stopping' || chat.waiting
   const start = chat.turn?.started
   useEffect(() => {
     if (paused || !start) return
@@ -19,7 +20,9 @@ export function Progress({ chat }: { chat: Chat }) {
           ? 'Waiting for your answer'
           : 'Waiting for permission'
         : !start
-          ? 'Starting Claude Code'
+          ? chat.runtime === 'agy'
+            ? 'Starting AGY'
+            : 'Starting Claude Code'
           : chat.turn?.tool
             ? chat.turn.tool.name.startsWith('mcp__')
               ? 'Using MCP'

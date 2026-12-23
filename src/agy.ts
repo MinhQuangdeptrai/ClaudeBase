@@ -7,7 +7,7 @@ import { redact } from './redact'
 import { trace } from './telemetry'
 
 export type AgyRow = {
- link?:string
+  link?: string
   id: string
   cwd: string
   native?: string
@@ -25,7 +25,8 @@ export type AgyEvent = {
   configuration?: AgyConfiguration
 }
 export type AgyRequest = {
- link?:string
+  adopt?: string
+  link?: string
   id: string
   execution: string
   cwd: string

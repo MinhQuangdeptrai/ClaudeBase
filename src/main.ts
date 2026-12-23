@@ -1,6 +1,8 @@
 import { Continuity } from './continuity'
-import {safe} from './redact'
-let book:Continuity
+import { safe } from './redact'
+import { Vault } from './vault'
+let vault: Vault
+let book: Continuity
 import { startLog, trace } from './telemetry'
 import { AgyTurn, agyInfo, locateAgy, validId, type AgyRow } from './agy'
 import { serveDiagnostics } from './diagnostic-pipe'
@@ -199,8 +201,17 @@ const state = new Map<string, { time: number; status: string; waiting: Set<strin
 const tasks = new Map<string, string>()
 const queued = new Map<string, string>()
 function event(e: RunEvent) {
-  try{book.claude(e)}catch(error){trace('session','failed',{sessionId:e.id,error})
-    if(!win.isDestroyed())win.webContents.send('event',{id:e.id,type:'entry',entry:{kind:'error',text:'Could not save local conversation. Check disk and native history.'}})}
+  try {
+    book.claude(e)
+  } catch (error) {
+    trace('session', 'failed', { sessionId: e.id, error })
+    if (!win.isDestroyed())
+      win.webContents.send('event', {
+        id: e.id,
+        type: 'entry',
+        entry: { kind: 'error', text: 'Could not save local conversation. Check disk and native history.' },
+      })
+  }
 
   const taskId = tasks.get(e.id)
   if (['init', 'approval', 'resolved', 'waiting', 'end'].includes(e.type)) {
@@ -334,26 +345,56 @@ function agyFree(cwd: string) {
     'Workspace busy. Finish the active turn or use another project.',
   )
 }
-async function importExisting(cwd:string,id:string){
-  const item=await session(cwd,id)
-  if(!item)return
-  const page=await ws.history(cwd,id,0)
-  while(page.more){
-    const older=await ws.history(cwd,id,page.next)
-    page.entries.unshift(...older.entries);page.next=older.next;page.more=older.more
+async function importExisting(cwd: string, id: string) {
+  const item = await session(cwd, id)
+  if (!item) return
+  const page = await ws.history(cwd, id, 0)
+  while (page.more) {
+    const older = await ws.history(cwd, id, page.next)
+    page.entries.unshift(...older.entries)
+    page.next = older.next
+    page.more = older.more
   }
-  book.importNative(cwd,id,page,item.customTitle||item.summary||item.firstPrompt||'Session')
+  book.importNative(cwd, id, page, item.customTitle || item.summary || item.firstPrompt || 'Session')
 }
 const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser' | 'onAgy'> = {
-  async memory(cwd,id,command){
-    return book.inspect(root(cwd),uuid(id),command)
+  async contextSize(cwd, id) {
+    const link = book.find(root(cwd), uuid(id))
+    const latest =
+      link &&
+      book.db
+        .prepare(
+          "select length(context) as chars from turns where uid=? and context<>'' order by seq desc limit 1",
+        )
+        .get(link.uid)
+    return { chars: Number(latest?.chars || 0), share: book.memory.options(cwd).share }
   },
-  async link(cwd,id,runtime){
-    root(cwd);uuid(id)
-    check(runtime==='claude'||runtime==='agy')
-    await available(cwd,id)
+  async memory(cwd, id, command) {
+    const snapshot = book.inspect(root(cwd), uuid(id), command)
+    if (command.action === 'delete') vault.removeDeleted()
+    return snapshot
+  },
+  async vault(cwd, cmd) {
+    root(cwd)
+    if (cmd.action === 'choose') {
+      const res = await dialog.showOpenDialog(win, {
+        title: 'Select vault · writes under ClaudeBase only',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (!res.canceled && res.filePaths.length) vault.choose(root(cwd), res.filePaths[0])
+    } else if (cmd.action === 'dedicated') vault.choose(cwd, app.getPath('userData'))
+    else if (cmd.action === 'sync') vault.sync(cwd)
+    else if (cmd.action === 'set') vault.set(cwd, cmd.scopes, cmd.auto)
+    else if (cmd.action === 'disable') book.db.prepare('delete from vault where cwd=?').run(cwd)
+    return vault.get(cwd)
+  },
+  async link(cwd, id, runtime) {
+    root(cwd)
+    uuid(id)
+    check(runtime === 'claude' || runtime === 'agy')
+    await available(cwd, id)
     agyFree(cwd)
-    return book.switch(cwd,id,runtime)
+    return book.switch(cwd, id, runtime)
   },
   async agyInfo(action) {
     check(['choose', 'reset', 'check', 'models'].includes(action))
@@ -385,7 +426,18 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(
       request &&
         Object.keys(request).every((key) =>
-          ['id', 'execution', 'cwd', 'prompt', 'model', 'effort', 'configure', 'imageIds','link'].includes(key),
+          [
+            'id',
+            'execution',
+            'cwd',
+            'prompt',
+            'model',
+            'effort',
+            'configure',
+            'imageIds',
+            'link',
+            'adopt',
+          ].includes(key),
         ),
       'Invalid AGY request.',
     )
@@ -401,23 +453,29 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(request.configure === undefined || request.configure === true)
     if (imageIds !== undefined)
       check(prompt && Array.isArray(imageIds) && imageIds.length <= 5 && imageIds.every(validId))
-    const link=request.link?book.find(cwd,uuid(request.link)):undefined
-    if(request.link){
-      check(link&&link.agy===id&&link.runtime==='agy','Different runtime selected.')
-      await available(cwd,request.link)
+    const link = request.link ? book.find(cwd, uuid(request.link)) : undefined
+    if (request.link) {
+      check(link && link.agy === id && link.runtime === 'agy', 'Different runtime selected.')
+      await available(cwd, request.link)
       agyFree(cwd)
     }
     const path = locateAgy(prefs.agyPath)
     const rows = (prefs.agy ??= [])
     let row = rows.find((x) => x.id === id)
-    check(!row || (row.cwd === cwd && row.link===request.link), 'Wrong AGY workspace.')
-    if(link?.acp && row)check(row.native===link.acp,'AGY native association changed.')
+    check(!row || (row.cwd === cwd && row.link === request.link), 'Wrong AGY workspace.')
+    if (link?.acp && row) check(row.native === link.acp, 'AGY native association changed.')
     if (!row) {
       check(prompt || request.configure, 'AGY session missing.')
-      row = { id, cwd, state: 'running', link:link?.id,native:link?.acp||undefined }
+      row = { id, cwd, state: 'running', link: link?.id, native: link?.acp || undefined }
       rows.unshift(row)
     }
     check(prompt || request.configure || validId(row.native), 'No saved AGY conversation.')
+    const legacy: import('./shared').Entry[] = []
+    if (request.adopt) {
+      check(!request.link && !request.configure && !prompt && row.native && !row.link)
+      check(!book.find(cwd, uuid(request.adopt)) && !(await session(cwd, request.adopt)))
+      agyFree(cwd)
+    }
     const previous = row.state
     const turn = new AgyTurn()
     const fields = { runtime: 'agy', sessionId: id, taskId: execution, correlationId: execution }
@@ -429,34 +487,55 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         row.state = 'running'
         save()
       }
-      const blocks = imageIds?.length ? images?.take(link?.id||id, imageIds) : []
+      const blocks = imageIds?.length ? images?.take(link?.id || id, imageIds) : []
       check(blocks, 'Cannot read AGY images.')
-      if(link&&prompt){
-        if(!link.time)await importExisting(cwd,link.id)
-        const git=await review.overview(cwd).catch(()=>undefined)
-        if(turn.cancelled)return row
-        request.prompt=book.start(cwd,link.id,'agy',prompt,request.model||'',{},blocks.length,git)
-        prefs.selected[cwd]=link.id
+      if (link && prompt) {
+        if (!link.time) await importExisting(cwd, link.id)
+        const git = await review.overview(cwd).catch(() => undefined)
+        if (turn.cancelled) {
+          row.state = 'stopped'
+          return row
+        }
+        request.prompt = book.start(cwd, link.id, 'agy', prompt, request.model || '', {}, blocks.length, git)
+        prefs.selected[cwd] = link.id
         save()
       }
       await turn.run(
         path,
         request,
         row,
-        ()=>{if(row)book.bind(row);save()},
+        () => {
+          if (row) book.bind(row)
+          save()
+        },
         (e) => {
-          if(link&&prompt)book.agy(link.id,e)
+          if (request.adopt) {
+            const last = legacy.at(-1)
+            if (e.type === 'assistant' && last?.kind === 'assistant') last.text += e.text
+            else if (e.type === 'assistant' || e.type === 'user') legacy.push({ kind: e.type, text: e.text })
+            else if (e.type === 'tool')
+              legacy.push({ kind: 'tool', tool: 'AGY', toolId: e.key, text: e.text })
+          }
+          if (link && prompt) book.agy(link.id, e)
           if (!win.isDestroyed()) win.webContents.send('agy', e)
         },
         blocks,
       )
       row.state = turn.cancelled ? 'stopped' : prompt ? 'done' : previous === 'running' ? 'done' : previous
-      if(link&&prompt)book.finish(link.id,turn.cancelled?'stopped':'done')
+      if (request.adopt) {
+        check(
+          !turn.cancelled && legacy.some((e) => e.kind === 'user'),
+          'AGY did not expose the original messages. Continue in its native view.',
+        )
+        book.adopt(cwd, request.adopt, row, legacy)
+        row.link = request.adopt
+      }
+      if (link && prompt) book.finish(link.id, turn.cancelled ? 'stopped' : 'done')
       trace('session', turn.cancelled ? 'stopped' : prompt ? 'done' : 'loaded', fields)
       return row
     } catch (e) {
       row.state = turn.cancelled ? 'stopped' : 'failed'
-      if(link&&prompt)book.finish(link.id,row.state,undefined,safe(String(e)))
+      if (link && prompt) book.finish(link.id, row.state, undefined, safe(String(e)))
       trace('session', row.state, fields)
       if (turn.cancelled) return row
       throw e
@@ -717,20 +796,20 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     theme()
     save()
   },
-  sessions: async (cwd, q) => book.sessions(cwd,q,await ws.sessions(root(cwd), text(q))),
+  sessions: async (cwd, q) => book.sessions(cwd, q, await ws.sessions(root(cwd), text(q))),
   picture: (cwd, id, message, index) => {
     check(Number.isSafeInteger(index) && index >= 0)
     return ws.picture(root(cwd), uuid(id), uuid(message), index)
   },
   history: async (cwd, id, n) => {
     check(Number.isSafeInteger(n) && n >= 0)
-    const link=book.find(root(cwd),uuid(id))
-    if(link?.time){
-      if(!n&&link.claude&&!book.live.has(id)){
-       const page=await ws.history(cwd,id,0).catch(()=>null)
-       if(page)book.importNative(cwd,id,page,link.title)
+    const link = book.find(root(cwd), uuid(id))
+    if (link?.time) {
+      if (!n && (link.claude || terminals.has(cwd)) && !book.live.has(id)) {
+        const page = await ws.history(cwd, id, 0).catch(() => null)
+        if (page) book.importNative(cwd, id, page, link.title)
       }
-      return book.history(book.find(cwd,id)!,n)
+      return book.history(book.find(cwd, id)!, n)
     }
     const page = await ws.history(root(cwd), uuid(id), n)
     for (const entry of page.entries)
@@ -754,18 +833,22 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     idle()
     await available(cwd, id)
     const item = await session(cwd, id)
-    const link=book.find(cwd,id)
-    check((!item&&link?.time&&!link.claude)||(item?.cwd && item.sessionId === id), 'Cannot verify this session in the selected project.')
+    const link = book.find(cwd, id)
+    check(
+      (!item && link?.time && !link.claude) || (item?.cwd && item.sessionId === id),
+      'Cannot verify this session in the selected project.',
+    )
     idle()
     busy.set(cwd, id)
     try {
-      if(item)await deleteNativeSession(id, { dir: cwd })
-      if(link){
-       book.atomic(()=>{
-         book.db.prepare("delete from memory where scope='conversation' and owner=?").run(link.uid)
-         book.db.prepare('delete from conversations where uid=?').run(link.uid)
-       })
-       prefs.agy=prefs.agy?.filter(x=>x.link!==id)
+      if (item) await deleteNativeSession(id, { dir: cwd })
+      if (link) {
+        book.atomic(() => {
+          book.db.prepare("delete from memory where scope='conversation' and owner=?").run(link.uid)
+          book.db.prepare('delete from conversations where uid=?').run(link.uid)
+        })
+        vault.removeDeleted()
+        prefs.agy = prefs.agy?.filter((x) => x.link !== id)
       }
       state.delete(id)
       if (panelGrant?.id === id) panelGrant = undefined
@@ -783,9 +866,10 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(!busy.has(cwd) && !terminals.has(cwd), 'Project busy.')
     busy.set(cwd, id)
     try {
-      const link=book.find(cwd,id)
-      if(!link?.time||link.claude)await ws.rename(cwd, id, title.trim())
-      if(link)book.db.prepare('update conversations set title=? where uid=?').run(safe(title.trim()),link.uid)
+      const link = book.find(cwd, id)
+      if (!link?.time || link.claude) await ws.rename(cwd, id, title.trim())
+      if (link)
+        book.db.prepare('update conversations set title=? where uid=?').run(safe(title.trim()), link.uid)
     } finally {
       busy.delete(cwd)
     }
@@ -926,13 +1010,16 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       reserved = true
       // A fresh UUID is passed as --session-id. Only explicit resumes may
       // attach to a transcript. A miss makes the SDK scan other worktrees.
-      const link=!independent?book.find(cwd,id):undefined
-      const native = resume && (!link?.time||link.claude) ? await session(cwd, id) : undefined
+      const link = !independent ? book.find(cwd, id) : undefined
+      const native = resume && (!link?.time || link.claude) ? await session(cwd, id) : undefined
       if (cancelled.has(id)) {
         event({ type: 'end', status: 'stopped', id })
         return
       }
-      check(!resume || native || (link?.time&&!link.claude), 'Native transcript missing. Refresh sessions or start a new one.')
+      check(
+        !resume || native || (link?.time && !link.claude),
+        'Native transcript missing. Refresh sessions or start a new one.',
+      )
       if (!independent && !r.background && mode !== 'plan' && r.panels === true && prefs.cwd === cwd)
         panelGrant = { id, key: randomUUID() }
       if (!r.background && !r.side) prefs.selected[cwd] = id
@@ -940,13 +1027,26 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       save()
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
-      let outgoing=prompt
-      if(!independent){
-       if(native&&!link?.time)await importExisting(cwd,id)
-       const git=link?.time?await review.overview(cwd).catch(()=>undefined):undefined
-       if(cancelled.has(id)){event({type:'end',status:'stopped',id});return}
-       outgoing=book.start(cwd,id,'claude',prompt,r.model,{model:r.model,effort:r.effort,ultracode:r.ultracode,thinking:r.thinking},blocks?.length||0,git)
-       review.track(cwd,id)
+      let outgoing = prompt
+      if (!independent) {
+        if (native && !link?.time) await importExisting(cwd, id)
+        const git = link?.acp ? await review.overview(cwd).catch(() => undefined) : undefined
+        if (cancelled.has(id)) {
+          event({ type: 'end', status: 'stopped', id })
+          return
+        }
+        outgoing = book.start(
+          cwd,
+          id,
+          'claude',
+          prompt,
+          r.model,
+          { model: r.model, effort: r.effort, ultracode: r.ultracode, thinking: r.thinking },
+          blocks?.length || 0,
+          git,
+          !!r.background || prompt.startsWith('/'),
+        )
+        review.track(cwd, id)
       }
       tasks.set(id, randomUUID())
       trace('session', 'start', { sessionId: id, taskId: tasks.get(id) })
@@ -958,7 +1058,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           side: r.side === true,
           mode: independent ? 'manual' : mode,
           manager: r.manager === true,
-          prompt:outgoing,
+          prompt: outgoing,
           resume: !!native,
           model: r.model,
           images: blocks,
@@ -973,7 +1073,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       )
     } catch (err) {
       if (reserved) {
-        book.finish(id,'failed',undefined,safe(String(err)))
+        book.finish(id, 'failed', undefined, safe(String(err)))
         trace('session', 'failed', { sessionId: id, taskId: tasks.get(id), error: err })
         tasks.delete(id)
         state.delete(id)
@@ -1015,7 +1115,15 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  book=new Continuity(join(app.getPath('userData'),'workspace.sqlite'))
+  book = new Continuity(join(app.getPath('userData'), 'workspace.sqlite'))
+  vault = new Vault(book.db)
+  setInterval(() => {
+    try {
+      vault.automatic()
+    } catch (error) {
+      trace('app', 'exception', { error })
+    }
+  }, 60000).unref()
   const dir = join(app.getPath('userData'), 'diagnostics')
   const log = startLog(dir)
   trace('app', 'start')

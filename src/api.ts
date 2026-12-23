@@ -40,8 +40,14 @@ export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').inst
   result: string
 }
 export interface API {
- link(cwd:string,id:string,runtime:import('./continuity').Runtime):Promise<string>
- memory(cwd:string,id:string,command:import('./memory').MemoryCommand):Promise<ReturnType<import('./continuity').Continuity['inspect']>>
+  contextSize(cwd: string, id: string): Promise<{ chars: number; share: boolean }>
+  vault(cwd: string, cmd: import('./vault').VaultCommand): Promise<ReturnType<import('./vault').Vault['get']>>
+  link(cwd: string, id: string, runtime: import('./continuity').Runtime): Promise<string>
+  memory(
+    cwd: string,
+    id: string,
+    command: import('./memory').MemoryCommand,
+  ): Promise<ReturnType<import('./continuity').Continuity['inspect']>>
   agyInfo(action: 'check' | 'models' | 'choose' | 'reset'): ReturnType<typeof agyInfo>
   agyRun(r: AgyRequest): Promise<AgyRow>
   agyStop(id: string, execution: string): Promise<void>

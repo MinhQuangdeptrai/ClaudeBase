@@ -7,8 +7,8 @@ export interface Session {
   time: number
 }
 export interface Entry {
- runtime?: 'claude'|'agy'
- origin?: string
+  runtime?: 'claude' | 'agy'
+  origin?: string
   uuid?: string
   buffered?: boolean
   archived?: boolean
@@ -37,7 +37,7 @@ export interface Picture {
   name?: string
 }
 export interface History {
- link?:import('./continuity').Link
+  link?: import('./continuity').Link
   entries: Entry[]
   more: boolean
   next: number

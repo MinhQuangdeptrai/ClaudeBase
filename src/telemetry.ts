@@ -10,6 +10,10 @@ const events =
     ' ',
   )
 const methods = [
+  'link',
+  'contextSize',
+  'memory',
+  'vault',
   'agyInfo',
   'agyRun',
   'agyStop',

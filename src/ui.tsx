@@ -211,7 +211,10 @@ function App() {
   const [access, allowPanels] = useState('')
   const [requested, showPanel] = useState<Extract<import('./shared').RunEvent, { type: 'panel' }>>()
   const enabled =
-    !!c && c.runtime!=='agy' && !c.manager && (access === c.id || (!active(c) && mode === 'bypassPermissions' && !c.panelsOff))
+    !!c &&
+    c.runtime !== 'agy' &&
+    !c.manager &&
+    (access === c.id || (!active(c) && mode === 'bypassPermissions' && !c.panelsOff))
   useEffect(() => {
     if (access && c?.id !== access) {
       void api.panelAccess(access, false)
@@ -261,7 +264,7 @@ function App() {
       : undefined
   const typed = c?.draft || ''
   const suggestionsForSlash =
-    c?.runtime!=='agy' && !view && !dismissed && /^\/[\w:-]*$/.test(typed)
+    c?.runtime !== 'agy' && !view && !dismissed && /^\/[\w:-]*$/.test(typed)
       ? data.commands.filter((s) => s.name.toLowerCase().startsWith(typed.slice(1).toLowerCase())).slice(0, 5)
       : []
   function insertCommand(name: string, isTerminal: boolean) {
@@ -674,14 +677,16 @@ function App() {
     paint()
     // A view change must never enqueue a process or steal a session.
     if (ownsTerminal || c.loading || active(c) || busy || consoles.includes(cwd)) return
-    if(c.runtime==='agy'&&c.agyId){
-      const id=c.agyId
-      setNative(l=>l.some(n=>n.chat.cwd===cwd)?l:[...l,{chat:c,launch:{runtime:'agy',id}}])
+    if (c.runtime === 'agy' && c.agyId) {
+      const id = c.agyId
+      setNative((l) =>
+        l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch: { runtime: 'agy', id } }],
+      )
       return
     }
     const launch: NativeLaunch = {
       id: c.id,
-      resume: c.claudeNative??c.saved,
+      resume: c.claudeNative ?? c.saved,
       model: c.model ?? p?.model ?? '',
       mode,
       effort: selectedEffort,
@@ -821,17 +826,23 @@ function App() {
     paint()
     try {
       const h = await api.history(x.cwd, x.id, more ? x.offset : 0)
-      if(!more&&h.link){
-        const link=h.link
-        x.runtime=link.runtime
-        x.agyId=link.agy
-        x.title=link.title
-        x.claudeNative=!!link.claude
-        const prefs=await api.prefs()
-        const row=prefs.agy?.find(t=>t.link===x.id&&t.cwd===x.cwd)
-        x.agyModel=row?.model;x.agyEffort=row?.effort
-        const cfg=JSON.parse(link.settings)
-        if(typeof cfg.model==='string'){x.model=cfg.model;x.effort=cfg.effort;x.ultracode=cfg.ultracode;x.thinking=cfg.thinking}
+      if (!more && h.link) {
+        const link = h.link
+        x.runtime = link.runtime
+        x.agyId = link.agy
+        x.title = link.title
+        x.claudeNative = !!link.claude
+        const prefs = await api.prefs()
+        const row = prefs.agy?.find((t) => t.link === x.id && t.cwd === x.cwd)
+        x.agyModel = row?.model
+        x.agyEffort = row?.effort
+        const cfg = JSON.parse(link.settings)
+        if (typeof cfg.model === 'string') {
+          x.model = cfg.model
+          x.effort = cfg.effort
+          x.ultracode = cfg.ultracode
+          x.thinking = cfg.thinking
+        }
       }
       const el = scroll.current,
         prev = el?.scrollHeight || 0
@@ -855,6 +866,16 @@ function App() {
     } finally {
       x.loading = false
       paint()
+      if (
+        !more &&
+        x.runtime === 'agy' &&
+        !x.agyConfig &&
+        x === elected() &&
+        !active(x) &&
+        !x.acp &&
+        !native.some((n) => n.chat === x)
+      )
+        void changeRuntime(x, 'agy')
     }
   }
   function switchTo(s: Session, path = cwd) {
@@ -951,99 +972,238 @@ function App() {
     secondary.includeContext = false
     void deliver(secondary, text.trim(), context)
   }
-  useEffect(()=>{
-    if(!c||c.manager)return
-    const sync=()=>{void api.memory(c.cwd,c.id,{action:'list'}).then(result=>{
-      c.contextSize=Math.ceil((result.audits[0]?.context.length||0)/4)
-      c.sharing=result.options.share;paint()
-    }).catch(e=>error(clean(e)))}
-    if(!active(c))sync()
-    window.addEventListener('memory-update',sync)
-    return ()=>window.removeEventListener('memory-update',sync)
-  },[c,c?.status])
-  useEffect(()=>{
-    const fresh=()=>{
-      if(!cwd)return
-      const x=chat(cwd);select(x);void changeRuntime(x,'agy')
+  useEffect(() => {
+    if (!c || c.manager) return
+    const sync = () => {
+      void api
+        .contextSize(c.cwd, c.id)
+        .then((result) => {
+          c.contextSize = Math.ceil(result.chars / 4)
+          c.sharing = result.share
+          paint()
+        })
+        .catch((e) => error(clean(e)))
     }
-    window.addEventListener('new-agy',fresh)
-    return ()=>window.removeEventListener('new-agy',fresh)
-  },[cwd,c])
-  function progress(x:Chat,msg:string){
-    x.transition=msg;paint()
-    if(msg==='Ready')setTimeout(()=>{if(x.transition==='Ready'){x.transition=undefined;paint()}},2400)
+    if (!active(c)) sync()
+    window.addEventListener('memory-update', sync)
+    return () => window.removeEventListener('memory-update', sync)
+  }, [c, c?.status])
+  useEffect(() => {
+    const fresh = () => {
+      if (!cwd) return
+      const x = chat(cwd)
+      select(x)
+      void changeRuntime(x, 'agy')
+    }
+    const linked = (e: Event) => {
+      const { cwd: path, id, draft } = (e as CustomEvent).detail
+      if (path !== cwd) return
+      const x = chat(path, { id, title: 'AGY', time: 0 })
+      x.draft = draft
+      select(x)
+      void read(x)
+      refresh()
+    }
+    window.addEventListener('legacy-linked', linked)
+    window.addEventListener('new-agy', fresh)
+    return () => {
+      window.removeEventListener('legacy-linked', linked)
+      window.removeEventListener('new-agy', fresh)
+    }
+  }, [cwd, c])
+  function progress(x: Chat, msg: string) {
+    x.transition = msg
+    paint()
+    if (msg === 'Ready')
+      setTimeout(() => {
+        if (x.transition === 'Ready') {
+          x.transition = undefined
+          paint()
+        }
+      }, 2400)
   }
-  async function changeRuntime(x:Chat,next:'agy'|'claude',model?:string){
-    if(x.loading)return
-    if(active(x)){x.pendingRuntime=next;paint();return}
+  async function changeRuntime(x: Chat, next: 'agy' | 'claude', model?: string) {
+    if (x.loading) return
+    if (active(x)) {
+      x.pendingRuntime = next
+      x.waitForSwitch = false
+      paint()
+      return
+    }
     setView('')
-    x.loading=true
-    const old=x.runtime||'claude'
-    progress(x,'Preparing context…')
-    try{
-      const handle=await api.link(x.cwd,x.id,next)
-      x.agyId=handle
-      if(next==='agy'){
-        x.acp=crypto.randomUUID()
-        progress(x,'Restoring native session…')
-        const result=await api.agyRun({id:handle,link:x.id,execution:x.acp,cwd:x.cwd,configure:true,model:model||x.agyModel,effort:model?undefined:x.agyEffort})
-        x.agyModel=result.model;x.agyEffort=result.effort
+    x.loading = true
+    const old = x.runtime || 'claude'
+    progress(x, 'Preparing context…')
+    try {
+      const handle = await api.link(x.cwd, x.id, next)
+      x.agyId = handle
+      if (next === 'agy') {
+        x.acp = crypto.randomUUID()
+        progress(x, 'Restoring native session…')
+        const result = await api.agyRun({
+          id: handle,
+          link: x.id,
+          execution: x.acp,
+          cwd: x.cwd,
+          configure: true,
+          model: model || x.agyModel,
+          effort: model ? undefined : x.agyEffort,
+        })
+        x.agyModel = result.model
+        x.agyEffort = result.effort
       }
-      x.runtime=next
-      progress(x,next==='agy'?'Ready':'Claude Code · resumes on send')
-      if(next==='claude')setTimeout(()=>{if(x.transition?.startsWith('Claude Code')){x.transition=undefined;paint()}},2400)
-    }catch(e){
-      await api.link(x.cwd,x.id,old).catch(()=>{})
-      x.transition=undefined;error(clean(e))
-    }finally{x.loading=false;x.acp=undefined;paint()}
+      x.runtime = next
+      progress(x, next === 'agy' ? 'Ready' : 'Claude Code · resumes on send')
+      if (next === 'claude')
+        setTimeout(() => {
+          if (x.transition?.startsWith('Claude Code')) {
+            x.transition = undefined
+            paint()
+          }
+        }, 2400)
+    } catch (e) {
+      await api.link(x.cwd, x.id, old).catch(() => {})
+      x.transition = undefined
+      if (next === 'agy' && old === 'agy' && !x.agyConfig) {
+        x.agyModel = undefined
+        x.agyEffort = undefined
+      }
+      error(clean(e))
+    } finally {
+      x.loading = false
+      x.acp = undefined
+      paint()
+    }
   }
-  useEffect(()=>{
-    if(c?.runtime==='agy'&&!c.agyConfig&&!c.loading&&!active(c)&&!ownsTerminal&&c.agyId)void changeRuntime(c,'agy')
-  },[c,c?.runtime,c?.agyId])
-  useEffect(()=>api.onAgy(e=>{
-    const x=[...cache.values()].find(t=>t.agyId===e.id&&t.acp===e.execution)
-    if(!x)return
-    if(e.type==='configuration')x.agyConfig=e.configuration
-    if(!active(x)){paint();return}
-    x.lastEvent=Date.now()
-    if(e.type==='ready'){x.saved=true;x.transition=undefined}
-    if(e.type==='permission')x.agyPermission=e
-    if(e.type==='model')x.agyModel=e.text
-    if(e.type==='assistant'){x.partial+=e.text;return}
-    if(e.type==='tool'){
-      if(x.partial)x.entries.push({kind:'assistant',text:x.partial,model:x.agyModel,runtime:'agy',buffered:true})
-      x.partial=''
-      x.entries.push({kind:'tool',runtime:'agy',tool:'AGY',toolId:e.key,text:e.text,at:Date.now()})
+  useEffect(() => {
+    if (c?.runtime === 'agy' && !c.agyConfig && !c.loading && !active(c) && !ownsTerminal && c.agyId)
+      void changeRuntime(c, 'agy')
+  }, [c])
+  useEffect(
+    () =>
+      api.onAgy((e) => {
+        const x = [...cache.values()].find((t) => t.agyId === e.id && t.acp === e.execution)
+        if (!x) return
+        if (e.type === 'configuration') x.agyConfig = e.configuration
+        if (!active(x)) {
+          paint()
+          return
+        }
+        x.lastEvent = Date.now()
+        if (e.type === 'ready') {
+          x.turn = { started: Date.now() }
+          x.saved = true
+          x.transition = undefined
+        }
+        if (e.type === 'permission') x.agyPermission = e
+        if (e.type === 'model') x.agyModel = e.text
+        if (e.type === 'assistant') {
+          x.partial += e.text
+          return
+        }
+        if (e.type === 'tool') {
+          const prior = e.key && x.entries.findLast((row) => row.runtime === 'agy' && row.toolId === e.key)
+          if (prior) {
+            prior.text = e.text
+            paint()
+            return
+          }
+          if (x.partial)
+            x.entries.push({
+              kind: 'assistant',
+              text: x.partial,
+              model: x.agyModel,
+              runtime: 'agy',
+              buffered: true,
+            })
+          x.partial = ''
+          x.entries.push({
+            kind: 'tool',
+            runtime: 'agy',
+            tool: 'AGY',
+            toolId: e.key,
+            text: e.text,
+            at: Date.now(),
+          })
+        }
+        paint()
+      }),
+    [],
+  )
+  async function respondAgy(x: Chat, yes: boolean) {
+    if (!x.acp || !x.agyId || !x.agyPermission?.key) return
+    const pending = x.agyPermission
+    try {
+      await api.agyApprove(x.agyId, x.acp, x.agyPermission.key, yes)
+      if (pending === x.agyPermission) x.agyPermission = undefined
+    } catch (e) {
+      error(clean(e))
     }
     paint()
-  }),[])
-  async function respondAgy(x:Chat,yes:boolean){
-    if(!x.acp||!x.agyId||!x.agyPermission?.key)return
-    const pending=x.agyPermission
-    try{await api.agyApprove(x.agyId,x.acp,x.agyPermission.key,yes);if(pending===x.agyPermission)x.agyPermission=undefined}
-    catch(e){error(clean(e))}paint()
   }
-  async function sendAgy(x:Chat,prompt:string,before:string,files:string[],photos:Chat['photos'],quote:Chat['quote']){
-    x.acp=crypto.randomUUID()
-    x.claudeNative??=x.saved
-    progress(x,'Transferring relevant updates…')
-    try{
-      const result=await api.agyRun({cwd:x.cwd,id:x.agyId!,execution:x.acp,link:x.id,prompt:prompt||'See attached images.',model:x.agyModel,effort:x.agyEffort,imageIds:photos.map(f=>f.id)})
-      x.agyModel=result.model
-      x.status=result.state==='done'?'done':'stopped'
-      if(x.status==='stopped')x.entries.push({kind:'notice',text:'AGY interrupted. Check partial changes.'})
-    }catch(e){x.status='failed';x.entries.push({kind:'error',runtime:'agy',text:clean(e)})}
-    finally{
-      if(x.partial)x.entries.push({kind:'assistant',text:x.partial,runtime:'agy',model:x.agyModel,at:Date.now()})
-      x.partial=''
-      for(const row of x.entries)if(row.buffered)delete row.buffered
-      const user=x.entries.findLast(e=>e.kind==='user')
-      if(user)user.end={status:x.status==='done'?'done':x.status==='stopped'?'stopped':'failed'}
-      if(x.status==='done')photos.forEach(f=>void api.removeImage(x.id,f.id))
-      else {x.photos=photos;x.files=files;x.draft||=before;x.quote??=quote}
-      x.acp=undefined;x.agyPermission=undefined;x.transition=undefined;x.sent=undefined
-      refresh();paint()
-      if(x.pendingRuntime){const next=x.pendingRuntime;x.pendingRuntime=undefined;void changeRuntime(x,next)}
+  async function sendAgy(
+    x: Chat,
+    prompt: string,
+    before: string,
+    files: string[],
+    photos: Chat['photos'],
+    quote: Chat['quote'],
+  ) {
+    x.acp = crypto.randomUUID()
+    x.claudeNative ??= x.saved
+    progress(x, 'Transferring relevant updates…')
+    try {
+      const result = await api.agyRun({
+        cwd: x.cwd,
+        id: x.agyId!,
+        execution: x.acp,
+        link: x.id,
+        prompt: prompt || 'See attached images.',
+        model: x.agyModel,
+        effort: x.agyEffort,
+        imageIds: photos.map((f) => f.id),
+      })
+      x.agyModel = result.model
+      x.status = result.state === 'done' ? 'done' : 'stopped'
+      if (x.status === 'stopped')
+        x.entries.push({ kind: 'notice', text: 'AGY interrupted. Check partial changes.' })
+    } catch (e) {
+      x.status = 'failed'
+      x.entries.push({ kind: 'error', runtime: 'agy', text: clean(e) })
+    } finally {
+      if (x.partial)
+        x.entries.push({
+          kind: 'assistant',
+          text: x.partial,
+          runtime: 'agy',
+          model: x.agyModel,
+          at: Date.now(),
+        })
+      x.partial = ''
+      for (const row of x.entries) if (row.buffered) delete row.buffered
+      const user = x.entries.findLast((e) => e.kind === 'user')
+      if (user)
+        user.end = { status: x.status === 'done' ? 'done' : x.status === 'stopped' ? 'stopped' : 'failed' }
+      if (x.status === 'done') photos.forEach((f) => void api.removeImage(x.id, f.id))
+      else {
+        x.photos = photos
+        x.files = files
+        x.draft ||= before
+        x.quote ??= quote
+      }
+      x.turn = undefined
+      x.acp = undefined
+      x.agyPermission = undefined
+      x.transition = undefined
+      x.sent = undefined
+      refresh()
+      paint()
+      if (x.pendingRuntime) {
+        const next = x.pendingRuntime
+        x.pendingRuntime = undefined
+        if (x.waitForSwitch) void changeRuntime(x, next)
+        x.waitForSwitch = false
+      }
     }
   }
   async function send() {
@@ -1103,7 +1263,8 @@ function App() {
     x.draft = ''
     x.files = []
     x.entries.push({
-      kind: 'user',runtime:x.runtime||'claude',
+      kind: 'user',
+      runtime: x.runtime || 'claude',
       text: prompt,
       at: Date.now(),
       pictures: photos.map(({ name, thumb, url }) => ({ name, thumb, url })),
@@ -1112,7 +1273,8 @@ function App() {
     query('')
     setView('')
     paint()
-    if(x.runtime==='agy')return sendAgy(x,prompt,before,files,photos,quote)
+    if (x.runtime === 'agy') return sendAgy(x, prompt, before, files, photos, quote)
+    if (x.agyId && x.entries.some((e) => e.runtime === 'agy')) progress(x, 'Preparing context…')
     try {
       await api.run({
         cwd,
@@ -1129,6 +1291,7 @@ function App() {
         mode: x.manager ? 'manual' : mode,
       })
     } catch (e) {
+      x.transition = undefined
       x.entries.pop()
       x.sent = undefined
       x.photos = photos
@@ -1144,7 +1307,8 @@ function App() {
     if (c && active(c)) {
       c.status = 'stopping'
       paint()
-      if(c.acp&&c.agyId)void api.agyStop(c.agyId,c.acp);else void api.stop(c.id)
+      if (c.acp && c.agyId) void api.agyStop(c.agyId, c.acp)
+      else void api.stop(c.id)
     }
   }
   async function settings(theme: Theme, model: string) {
@@ -1168,8 +1332,9 @@ function App() {
       }
       const x = cache.get(e.id)
       if (!x) return
-      if(e.type==='entry')e.entry.runtime='claude'
-      if(e.type==='init')x.claudeNative=true
+      if (e.type === 'entry') e.entry.runtime = 'claude'
+      if (e.type === 'init') x.claudeNative = true
+      if (e.type === 'init' || e.type === 'end') x.transition = undefined
       receive(x, e)
       if (x.side) {
         if (e.type !== 'delta') paint()
@@ -1181,7 +1346,12 @@ function App() {
         audit(x.id, 'lookup requested')
       if (e.type === 'init' && x.manager) localStorage.setItem('manager.saved', x.id)
       if (e.type === 'end') {
-        if(x.pendingRuntime){const next=x.pendingRuntime;x.pendingRuntime=undefined;void changeRuntime(x,next)}
+        if (x.pendingRuntime) {
+          const next = x.pendingRuntime
+          x.pendingRuntime = undefined
+          if (x.waitForSwitch) void changeRuntime(x, next)
+          x.waitForSwitch = false
+        }
         x.stamp = undefined
         if (x.saved)
           void api
@@ -1490,12 +1660,14 @@ function App() {
           aria-label="Prompt"
           rows={1}
           value={c.draft}
-          placeholder={c.runtime==='agy'?'Message Antigravity…':
-            c.manager
-              ? 'Ask Manager Clawd…'
-              : fresh
-                ? 'Ask Claude to build, fix, or explore…'
-                : 'Message Claude Code…'
+          placeholder={
+            c.runtime === 'agy'
+              ? 'Message Antigravity…'
+              : c.manager
+                ? 'Ask Manager Clawd…'
+                : fresh
+                  ? 'Ask Claude to build, fix, or explore…'
+                  : 'Message Claude Code…'
           }
           onChange={(e) => {
             c.draft = e.target.value
@@ -1548,50 +1720,84 @@ function App() {
           >
             <Paperclip />
           </button>
-          {c.runtime!=='agy'&&<button className="icon" title="Commands and skills"  onClick={() => toggle('Commands')}>
-            <Slash />
-          </button>}
+          {c.runtime !== 'agy' && (
+            <button className="icon" title="Commands and skills" onClick={() => toggle('Commands')}>
+              <Slash />
+            </button>
+          )}
           <span className="spacer" />
           {!c.manager && (
             <RuntimeSelector
-              runtime={c.runtime||'claude'}
+              runtime={c.runtime || 'claude'}
               disabled={c.loading}
-              select={runtime=>{if(runtime!==(c.runtime||'claude'))void changeRuntime(c,runtime)}}
+              select={(runtime) => {
+                if (runtime !== (c.runtime || 'claude')) void changeRuntime(c, runtime)
+              }}
             />
           )}
-          {c.runtime==='agy'?<>
-          <select aria-label="AGY model" className="linkedSelect" disabled={active(c)||c.loading} value={c.agyModel||''} onChange={e=>changeRuntime(c,'agy',e.target.value)}>
-          {!c.agyConfig?.model&&<option>{c.agyModel||'Native model'}</option>}
-          {c.agyConfig?.model?.options.map(o=><option key={o.value} value={o.value}>{o.name}</option>)}</select>
-          <select aria-label="AGY effort" className="linkedSelect" disabled={active(c)||c.loading||!c.agyConfig?.effort} value={c.agyEffort||''} onChange={e=>{c.agyEffort=e.target.value||undefined;paint()}}>
-          <option value="">Effort · {c.agyConfig?.effort?.currentValue||'Native'}</option>
-          {c.agyConfig?.effort?.options.map(o=><option key={o.value} value={o.value}>{o.name}</option>)}</select>
-          </>:<><button
-            data-trigger
-            aria-expanded={view === 'Model'}
-            title="Model"
-            aria-label={'Model · ' + availableModel}
-            onClick={() => toggle('Model')}
-          >
-            <Layers />
-            <span className="truncate" title={availableModel}>
-              {shortModel}
-            </span>
-            <ChevronDown />
-          </button>
-          <button
-            data-trigger
-            title="Effort and Ultracode"
-            aria-expanded={checkEffort}
-            className={c.ultracode ? 'ultra' : ''}
-            onClick={() => toggle('Effort')}
-          >
-            {c.ultracode ? <Zap /> : <Gauge />}
-            {selectedEffort || 'Effort'}
-            {c.ultracode ? ' · Ultra' : ''}
-            <ChevronDown />
-          </button>
-          </>}
+          {c.runtime === 'agy' ? (
+            <>
+              <select
+                aria-label="AGY model"
+                className="linkedSelect"
+                disabled={active(c) || c.loading}
+                value={c.agyModel || ''}
+                onChange={(e) => changeRuntime(c, 'agy', e.target.value)}
+              >
+                {!c.agyConfig?.model && <option>{c.agyModel || 'Native model'}</option>}
+                {c.agyConfig?.model?.options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="AGY effort"
+                className="linkedSelect"
+                disabled={active(c) || c.loading || !c.agyConfig?.effort}
+                value={c.agyEffort || ''}
+                onChange={(e) => {
+                  c.agyEffort = e.target.value || undefined
+                  paint()
+                }}
+              >
+                <option value="">Effort · {c.agyConfig?.effort?.currentValue || 'Native'}</option>
+                {c.agyConfig?.effort?.options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <>
+              <button
+                data-trigger
+                aria-expanded={view === 'Model'}
+                title="Model"
+                aria-label={'Model · ' + availableModel}
+                onClick={() => toggle('Model')}
+              >
+                <Layers />
+                <span className="truncate" title={availableModel}>
+                  {shortModel}
+                </span>
+                <ChevronDown />
+              </button>
+              <button
+                data-trigger
+                title="Effort and Ultracode"
+                aria-expanded={checkEffort}
+                className={c.ultracode ? 'ultra' : ''}
+                onClick={() => toggle('Effort')}
+              >
+                {c.ultracode ? <Zap /> : <Gauge />}
+                {selectedEffort || 'Effort'}
+                {c.ultracode ? ' · Ultra' : ''}
+                <ChevronDown />
+              </button>
+            </>
+          )}
           {active(c) && !btw ? (
             <button className="send" title="Stop turn (Esc)" onClick={stop}>
               <Square fill="currentColor" />
@@ -1605,7 +1811,7 @@ function App() {
                 !!c.staging ||
                 (!c.draft.trim() && (!c.photos.length || !!c.quote)) ||
                 c.loading ||
-                (c.runtime!=='agy'&&!!info?.error)
+                (c.runtime !== 'agy' && !!info?.error)
               }
               onClick={send}
             >
@@ -1615,19 +1821,34 @@ function App() {
         </footer>
       </div>
       <div className="composerMeta">
-        {c.runtime==='agy'?<small>AGY · Default</small>:<button
-          className={label === 'bypassPermissions' ? 'dangerMode' : ''}
-          data-trigger
-          title="Permission mode"
-          aria-expanded={view === 'Permissions'}
-          disabled={active(c) || c.manager}
-          onClick={() => toggle('Permissions')}
-        >
-          <ShieldCheck />
-          {modeNames[label as Run['mode']] || label}
-          <ChevronDown />
-        </button>}
-        {!c.manager&&<button className="linkStatus" title="Memory · Recent updates go to the selected provider on submit. Estimate is for the last transfer." onClick={()=>panels.open('Memory')}>{c.transition||('Memory'+(c.sharing?' · shared':'')+(c.contextSize?' · ~'+c.contextSize+' last':''))}</button>}
+        {c.runtime === 'agy' ? (
+          <small>AGY · Default</small>
+        ) : (
+          <button
+            className={label === 'bypassPermissions' ? 'dangerMode' : ''}
+            data-trigger
+            title="Permission mode"
+            aria-expanded={view === 'Permissions'}
+            disabled={active(c) || c.manager}
+            onClick={() => toggle('Permissions')}
+          >
+            <ShieldCheck />
+            {modeNames[label as Run['mode']] || label}
+            <ChevronDown />
+          </button>
+        )}
+        {!c.manager && (
+          <button
+            className="linkStatus"
+            title="Memory · Recent updates go to the selected provider on submit. Estimate is for the last transfer."
+            onClick={() => panels.open('Memory')}
+          >
+            {c.transition ||
+              'Memory' +
+                (c.sharing ? ' · shared' : '') +
+                (c.contextSize ? ' · ~' + c.contextSize + ' last' : '')}
+          </button>
+        )}
 
         <div className="spacer" />
         {git?.branch && (
@@ -1897,7 +2118,15 @@ function App() {
                   Chat
                 </button>
                 {!c.manager ? (
-                  <button aria-pressed={isNative} title="Open native Claude Code" onClick={terminal}>
+                  <button
+                    aria-pressed={isNative}
+                    title={
+                      c?.runtime === 'agy'
+                        ? 'Open native AGY · terminal changes stay native'
+                        : 'Open native Claude Code'
+                    }
+                    onClick={terminal}
+                  >
                     Native CLI
                   </button>
                 ) : (
@@ -2068,7 +2297,7 @@ function App() {
                               Load earlier messages
                             </button>
                           )}
-                          {c.loading && <small>Loading history…</small>}
+                          {c.loading && !c.transition && <small>Loading history…</small>}
                           {!readOnly && (
                             <ReplySelection
                               key={c.id}
@@ -2131,8 +2360,45 @@ function App() {
                         {c.approvals[0] && (
                           <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />
                         )}
-                        {c.pendingRuntime&&<div className="switchBox">Switch after this turn?<button onClick={()=>{c.transition="Switching after this turn";paint()}}>Wait</button><button onClick={stop}>Stop and switch</button><button onClick={()=>{c.pendingRuntime=undefined;paint()}}>Cancel</button></div>}
-                        {c.agyPermission&&<div className="switchBox"><pre>{c.agyPermission.text}</pre><button onClick={()=>respondAgy(c,false)}>Deny</button><button onClick={()=>respondAgy(c,true)}>Allow once</button></div>}
+                        {c.pendingRuntime && (
+                          <div className="switchBox">
+                            {c.waitForSwitch ? 'Switch scheduled' : 'Switch after this turn?'}
+                            {!c.waitForSwitch && (
+                              <button
+                                onClick={() => {
+                                  c.waitForSwitch = true
+                                  paint()
+                                }}
+                              >
+                                Wait
+                              </button>
+                            )}
+                            <button
+                              onClick={() => {
+                                c.waitForSwitch = true
+                                stop()
+                              }}
+                            >
+                              Stop and switch
+                            </button>
+                            <button
+                              onClick={() => {
+                                c.pendingRuntime = undefined
+                                c.waitForSwitch = false
+                                paint()
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                        {c.agyPermission && (
+                          <div className="switchBox">
+                            <pre>{c.agyPermission.text}</pre>
+                            <button onClick={() => respondAgy(c, false)}>Deny</button>
+                            <button onClick={() => respondAgy(c, true)}>Allow once</button>
+                          </div>
+                        )}
                         {composer}
                       </div>
                     )}
@@ -2152,7 +2418,9 @@ function App() {
               <Panel
                 access={enabled}
                 toggleAccess={
-                  !enabled && (!c || c.manager || c.runtime==='agy'||readOnly || mode === 'plan') ? undefined : toggleAccess
+                  !enabled && (!c || c.manager || c.runtime === 'agy' || readOnly || mode === 'plan')
+                    ? undefined
+                    : toggleAccess
                 }
                 sideChat={
                   secondary && (
@@ -2285,7 +2553,7 @@ function App() {
               </button>
             )}
             <div className="spacer" />
-            {c && c.runtime!=='agy' && (
+            {c && c.runtime !== 'agy' && (
               <Context
                 key={c.id + String(view === 'Context')}
                 usage={c.windowUsage}
@@ -2315,11 +2583,17 @@ function App() {
                 }}
               />
             )}
-            <Tokens total={c?.total} />
-            <button onClick={() => toggle('Claude Code')}>
-              <Globe />
-              {data.gateway || info?.gateway || 'CLI configuration'}
-            </button>
+            {c?.runtime === 'agy' ? (
+              <small>Antigravity · ACP</small>
+            ) : (
+              <>
+                <Tokens total={c?.total} />
+                <button onClick={() => toggle('Claude Code')}>
+                  <Globe />
+                  {data.gateway || info?.gateway || 'CLI configuration'}
+                </button>
+              </>
+            )}
           </footer>
         </main>
         {view === 'Settings' && (

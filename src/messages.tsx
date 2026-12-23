@@ -319,9 +319,13 @@ const Row = memo(function Row({
         <div className="bubble">
           {!!e.pictures?.length && (
             <div className="sentPhotos">
-              {e.pictures.map((p, i) => (
-                <PhotoView key={i} picture={p} session={session} cwd={cwd} zoom={zoom} />
-              ))}
+              {e.pictures.map((p, i) =>
+                p.message || p.url ? (
+                  <PhotoView key={i} picture={p} session={session} cwd={cwd} zoom={zoom} />
+                ) : (
+                  <small key={i}>{p.name || 'Image'} · native attachment</small>
+                ),
+              )}
             </div>
           )}
           {e.text}
@@ -333,7 +337,11 @@ const Row = memo(function Row({
   if (e.kind === 'assistant')
     return (
       <article data-message={e.messageId || rowKey(e)}>
-{e.runtime && <small className="runtimeCredit" title={e.model}>{e.runtime==='agy'?'Antigravity':'Claude Code'}</small>}
+        {e.runtime && (
+          <small className="runtimeCredit" title={e.model}>
+            {e.runtime === 'agy' ? 'Antigravity' : 'Claude Code'}
+          </small>
+        )}
         {/[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
           <TerminalText text={e.text} />
         ) : (
