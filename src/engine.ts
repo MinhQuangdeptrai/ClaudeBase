@@ -66,6 +66,7 @@ export async function detect(): Promise<Detection> {
 type Answer = (allow: boolean, answers?: Record<string, string>) => void
 type End = Extract<EventData, { type: 'end' }>
 type Send = (event: EventData) => void
+import { isDesktopTool, deskRegistered, deskError } from './desktopState'
 interface Turn {
   sessionId?: string
   abort: AbortController
@@ -318,6 +319,7 @@ export class Engine {
         ]
       : []
     const send: Send = (e) => this.emit({ ...e, id: r.id })
+    const desktopCalls = new Set<string>()
     const notice = (text: string, progress = false) =>
       send({ type: 'entry', entry: { kind: 'notice', progress, text: redact(text).slice(0, 12000) } })
     let end: End = {
@@ -370,6 +372,7 @@ export class Engine {
             : r.desktop
               ? {
                   mcpServers: { deskdive: { command: r.desktop, args: ['mcp'] } },
+                  strictMcpConfig: true,
                   extraArgs: { 'no-chrome': null },
                 }
               : {
@@ -427,7 +430,12 @@ export class Engine {
                 settingsDelivery: 'initialize' as const,
               }
             : {}),
-          canUseTool: r.side ? async () => deny : ask(turn, send),
+          canUseTool: r.side
+            ? async () => deny
+            : (tool, input, options) =>
+                !r.desktop && isDesktopTool(tool)
+                  ? Promise.resolve(deny)
+                  : ask(turn, send)(tool, input, options),
           includePartialMessages: true,
           forwardSubagentText: true,
           promptSuggestions: false,
@@ -488,6 +496,20 @@ export class Engine {
                 desktopTools: m.tools?.filter((t) => /^mcp__deskdive__/.test(t)),
                 mcp: (m.mcp_servers ?? []).map((s) => redact(s.name + ' · ' + s.status)),
               })
+              if (r.desktop) {
+                const status = m.mcp_servers?.find((s) => s.name === 'deskdive')?.status
+                const verified = deskRegistered(status, m.tools)
+                trace('cli', verified ? 'connected' : 'failure', { sessionId: r.id, method: 'desktop' })
+                if (!verified) {
+                  end = {
+                    type: 'end',
+                    status: 'failed',
+                    error:
+                      'DeskDive initialization incomplete. Check MCP policy and bundled executable before authorizing another turn.',
+                  }
+                  return
+                }
+              }
               break
             }
             case 'commands_changed':
@@ -624,6 +646,13 @@ export class Engine {
               if (a && a.model !== entry.model) update({ ...a, model: entry.model })
             }
             send({ type: 'entry', entry })
+            if (entry.kind === 'tool' && isDesktopTool(entry.tool) && entry.toolId)
+              desktopCalls.add(entry.toolId)
+            if (entry.kind === 'result' && entry.toolId && desktopCalls.has(entry.toolId) && entry.failed) {
+              trace('cli', 'failure', { sessionId: r.id, method: 'desktop' })
+              end = { type: 'end', status: 'failed', error: deskError(entry.text) }
+              return
+            }
           }
         } else if (m.type === 'result') {
           // Summary uses the existing process and local estimates. Never request full counts.

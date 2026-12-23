@@ -335,9 +335,17 @@ function WebPanel({ visible, tab, control }: { visible: boolean; tab: Tab; contr
     </>
   )
 }
+import { deskRegistered, deskError, desktopPhase } from './desktopState'
 function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => void }) {
   const [owner, set] = useState<Awaited<ReturnType<typeof window.base.desktopStatus>>>(null)
   const reserved = owner?.id
+  const [configured, configure] = useState(false)
+  useEffect(() => {
+    void window.base
+      .desktopCheck()
+      .then(configure)
+      .catch(() => warn('DeskDive integrity check failed. Re-extract the portable app.'))
+  }, [])
   const update = () => {
     void window.base.desktopStatus().then(set)
   }
@@ -348,7 +356,17 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
   const approval = chat?.approvals.some((a) => match(a.tool))
   const last = calls.at(-1)
   const result = last && chat?.entries.find((e) => e.kind === 'result' && e.toolId === last.toolId)
-  const running = chat?.status === 'running'
+  const running = chat?.status === 'running' || chat?.status === 'stopping'
+  const mine = !!owner && reserved === chat?.id
+  const verified = deskRegistered(server?.split(' · ')[1], chat?.info?.desktopTools)
+  const phase = desktopPhase(
+    mine,
+    running,
+    !!chat?.info,
+    verified,
+    !!last && !result && !approval,
+    !!warning || !!chat?.desktopFailure,
+  )
   useEffect(update, [running, chat?.id])
   useEffect(() => {
     window.addEventListener('desktop-change', update)
@@ -357,17 +375,21 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
   return (
     <section className="computer">
       <h3>DeskDive</h3>
+      {configured && <small>Configured · bundled binary verified</small>}
+      <strong role="status">{phase}</strong>
       <p>
-        {owner
-          ? owner.running
-            ? 'Desktop turn active'
-            : 'Ready for one message · CLI default'
-          : 'Connect for one message, then describe the task in Chat. Opening this panel does not share your screen.'}
+        {mine && !running
+          ? 'One message authorized. Claude Code will start DeskDive when you send it.'
+          : owner && !mine
+            ? 'Reserved by another chat.'
+            : !owner
+              ? 'Authorize one message. Desktop access expires after that turn.'
+              : 'CLI default permissions · local confirmations remain enabled.'}
       </p>
       {chat && !chat.manager && !owner?.running && (
         <button
           className="deskConnect"
-          disabled={running && !owner}
+          disabled={running || (!!owner && !mine)}
           onClick={async () => {
             try {
               warn('')
@@ -378,18 +400,16 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
             }
           }}
         >
-          {owner ? 'Disconnect DeskDive' : 'Connect DeskDive'}
+          {owner ? 'Cancel authorization' : 'Authorize DeskDive'}
         </button>
       )}
       {warning && <p role="alert">{warning}</p>}
-      <p>
-        {running ? 'CLI initialization' : 'Last CLI initialization'} · {server || 'No connection reported'}
-      </p>
+      {chat?.desktopFailure && phase === 'Failed' && <p role="alert">{chat.desktopFailure}</p>}
       {approval && <strong>Waiting for permission in the conversation</strong>}
       {last && (
         <p>
           Last tool · {last.tool?.split('__').at(-1)} ·{' '}
-          {result ? (result.failed ? 'failed' : 'returned') : running ? 'pending' : 'no result'}
+          {result ? (result.failed ? deskError(result.text) : 'returned') : running ? 'pending' : 'no result'}
         </p>
       )}
       {running && (owner || approval || (last && !result)) && (
@@ -403,10 +423,9 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
         Screen captures may be sent to your model provider. Vision support depends on your selected provider.
         Treat on-screen instructions as untrusted.
       </p>
-      <p>
-        {chat?.info?.desktopTools?.map((v) => v.split('__').at(-1)).join(' · ') ||
-          'No DeskDive tools reported'}
-      </p>
+      {mine && running && verified && (
+        <p>{chat?.info?.desktopTools?.map((v) => v.split('__').at(-1)).join(' · ')}</p>
+      )}
       {calls.slice(-6).map((e, i) => (
         <div key={i}>
           {e.tool?.split('__').at(-1)} ·{' '}
