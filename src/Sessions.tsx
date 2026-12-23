@@ -279,6 +279,7 @@ export function Tabs({
     return (
       <div
         key={t.id}
+        data-runtime={x?.runtime || 'claude'}
         className={'sessionTab ' + (t.id === current.id ? 'selected' : '')}
         onContextMenu={(e) => {
           e.preventDefault()

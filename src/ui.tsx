@@ -1,5 +1,5 @@
 import { promptText } from './prompt-text'
-import { RuntimeSelector } from './RuntimeSelector'
+import { RuntimeSelector, ModelMark } from './RuntimeSelector'
 import { useMemo, lazy, Suspense } from 'react'
 import type { NativeLaunch } from './api'
 import { measurements, usePressure } from './performance'
@@ -64,9 +64,10 @@ import './photos.css'
 import './panels.css'
 import './compact.css'
 import './upgrade.css'
-import { Progress, Tokens } from './Processing'
+import { ProviderIndicator, useProviderUsage } from './ProviderUsage'
+import { Progress } from './Processing'
 import { Panel, PanelButtons, usePanels } from './Panel'
-import { Models, shortModel as abbreviate, Efforts, CommandList } from './Controls'
+import { Models, shortModel as abbreviate, Efforts, EffortSlider, CommandList } from './Controls'
 import { Clawd, Motion } from './Clawd'
 import type { Catalog } from './catalog'
 
@@ -199,6 +200,11 @@ function App() {
     follow = useRef(true)
   const cwd = p?.cwd || ''
   const c = open.get(cwd)
+  const provider = useProviderUsage(
+    cwd,
+    c?.runtime || 'claude',
+    c?.status === 'done' ? c.lastEvent : undefined,
+  )
   const panels = usePanels(cwd, p?.roots || emptyRoots)
   const agy = useAgy(p, () => {
     setView('')
@@ -281,7 +287,9 @@ function App() {
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
   const checkEffort = view === 'Effort'
-  const verifyEffort = checkEffort || (!!requestedEffort && !capabilities?.effort?.length && !agy.active)
+  const verifyEffort =
+    (checkEffort && c?.runtime !== 'agy') ||
+    (!!requestedEffort && c?.runtime !== 'agy' && !capabilities?.effort?.length && !agy.active)
   const floating = checkEffort || view === 'Model' || view === 'Permissions' || view === 'Context'
   const effective = c && active(c) ? c.info?.permission : undefined
   const label = c?.manager ? 'Read only' : effective === 'default' ? 'manual' : effective || mode
@@ -294,8 +302,9 @@ function App() {
     const node = pop.current
     if (!node || !['Model', 'Effort'].includes(view)) return
     const trigger = node.parentElement!.querySelector<HTMLElement>(
-      view === 'Model' ? 'button[title="Model"]' : 'button[title="Effort and Ultracode"]',
-    )!
+      view === 'Model' ? '[data-model-trigger]' : '[data-effort-trigger]',
+    )
+    if (!trigger) return
     const update = () => {
       if (!node.parentElement || !trigger) return
       const dock = node.parentElement!.getBoundingClientRect(),
@@ -838,6 +847,10 @@ function App() {
         x.agyModel = row?.model
         x.agyEffort = row?.effort
         const cfg = JSON.parse(link.settings)
+        if (!x.manager && !x.mode && typeof cfg.mode === 'string' && Object.hasOwn(modeNames, cfg.mode)) {
+          x.mode = cfg.mode as Run['mode']
+          if (x === elected()) setMode(x.mode)
+        }
         if (typeof cfg.model === 'string') {
           x.model = cfg.model
           x.effort = cfg.effort
@@ -999,7 +1012,7 @@ function App() {
     const linked = (e: Event) => {
       const { cwd: path, id, draft } = (e as CustomEvent).detail
       if (path !== cwd) return
-      const x = chat(path, { id, title: 'AGY', time: 0 })
+      const x = chat(path, { id, title: 'Antigravity', time: 0 })
       x.draft = draft
       select(x)
       void read(x)
@@ -1023,7 +1036,7 @@ function App() {
         }
       }, 2400)
   }
-  async function changeRuntime(x: Chat, next: 'agy' | 'claude', model?: string) {
+  async function changeRuntime(x: Chat, next: 'agy' | 'claude', model?: string, effort?: string) {
     if (x.loading) return
     if (active(x)) {
       x.pendingRuntime = next
@@ -1034,13 +1047,14 @@ function App() {
     setView('')
     x.loading = true
     const old = x.runtime || 'claude'
+    const previous = x.agyConfig
     progress(x, 'Preparing context…')
     try {
       const handle = await api.link(x.cwd, x.id, next)
       x.agyId = handle
       if (next === 'agy') {
         x.acp = crypto.randomUUID()
-        progress(x, 'Restoring native session…')
+        progress(x, model || effort ? 'Confirming native settings…' : 'Restoring native session…')
         const result = await api.agyRun({
           id: handle,
           link: x.id,
@@ -1048,7 +1062,7 @@ function App() {
           cwd: x.cwd,
           configure: true,
           model: model || x.agyModel,
-          effort: model ? undefined : x.agyEffort,
+          effort,
         })
         x.agyModel = result.model
         x.agyEffort = result.effort
@@ -1063,7 +1077,8 @@ function App() {
           }
         }, 2400)
     } catch (e) {
-      await api.link(x.cwd, x.id, old).catch(() => {})
+      if (old !== next) await api.link(x.cwd, x.id, old).catch(() => {})
+      x.agyConfig = previous
       x.transition = undefined
       if (next === 'agy' && old === 'agy' && !x.agyConfig) {
         x.agyModel = undefined
@@ -1121,7 +1136,7 @@ function App() {
           x.entries.push({
             kind: 'tool',
             runtime: 'agy',
-            tool: 'AGY',
+            tool: 'Antigravity',
             toolId: e.key,
             text: e.text,
             at: Date.now(),
@@ -1169,7 +1184,7 @@ function App() {
       x.agyModel = result.model
       x.status = result.state === 'done' ? 'done' : 'stopped'
       if (x.status === 'stopped')
-        x.entries.push({ kind: 'notice', text: 'AGY interrupted. Check partial changes.' })
+        x.entries.push({ kind: 'notice', text: 'Antigravity interrupted. Check partial changes.' })
     } catch (e) {
       x.status = 'failed'
       x.entries.push({ kind: 'error', runtime: 'agy', text: clean(e) })
@@ -1524,7 +1539,7 @@ function App() {
       )
         items.unshift({ id: x.id, title: x.entries.length ? x.title : 'Unsent draft', time: Date.now() })
   const toggle = (v: string) => {
-    if (v === 'Effort') setChecking(!data.initialized)
+    if (v === 'Effort' && c?.runtime !== 'agy') setChecking(!data.initialized)
     setView(view === v ? '' : v)
   }
   const projects = (
@@ -1565,7 +1580,7 @@ function App() {
   const composer = c && (
     <>
       <div className="compose">
-        {showClawd && <Clawd key={c.id} chat={c} onAvailable={setClawdAvailable} />}
+        {showClawd && c.runtime !== 'agy' && <Clawd key={c.id} chat={c} onAvailable={setClawdAvailable} />}
         <input
           ref={picker}
           hidden
@@ -1731,69 +1746,41 @@ function App() {
               }}
             />
           )}
-          {c.runtime === 'agy' ? (
-            <>
-              <select
-                aria-label="AGY model"
-                className="linkedSelect"
-                disabled={active(c) || c.loading}
-                value={c.agyModel || ''}
-                onChange={(e) => changeRuntime(c, 'agy', e.target.value)}
-              >
-                {!c.agyConfig?.model && <option>{c.agyModel || 'Native model'}</option>}
-                {c.agyConfig?.model?.options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="AGY effort"
-                className="linkedSelect"
-                disabled={active(c) || c.loading || !c.agyConfig?.effort}
-                value={c.agyEffort || ''}
-                onChange={(e) => {
-                  c.agyEffort = e.target.value || undefined
-                  paint()
-                }}
-              >
-                <option value="">Effort · {c.agyConfig?.effort?.currentValue || 'Native'}</option>
-                {c.agyConfig?.effort?.options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : (
-            <>
-              <button
-                data-trigger
-                aria-expanded={view === 'Model'}
-                title="Model"
-                aria-label={'Model · ' + availableModel}
-                onClick={() => toggle('Model')}
-              >
-                <Layers />
-                <span className="truncate" title={availableModel}>
-                  {shortModel}
-                </span>
-                <ChevronDown />
-              </button>
-              <button
-                data-trigger
-                title="Effort and Ultracode"
-                aria-expanded={checkEffort}
-                className={c.ultracode ? 'ultra' : ''}
-                onClick={() => toggle('Effort')}
-              >
-                {c.ultracode ? <Zap /> : <Gauge />}
-                {selectedEffort || 'Effort'}
-                {c.ultracode ? ' · Ultra' : ''}
-                <ChevronDown />
-              </button>
-            </>
-          )}
+          <button
+            data-trigger
+            data-model-trigger
+            aria-expanded={view === 'Model'}
+            title="Model"
+            aria-label={'Model · ' + (c.runtime === 'agy' ? c.agyModel || 'Native default' : availableModel)}
+            disabled={c.runtime === 'agy' && (active(c) || c.loading)}
+            onClick={() => toggle('Model')}
+          >
+            <ModelMark value={c.runtime === 'agy' ? c.agyModel || '' : availableModel} />
+            <span className="truncate" title={c.runtime === 'agy' ? c.agyModel : availableModel}>
+              {c.runtime === 'agy'
+                ? c.agyConfig?.model?.options.find((o) => o.value === c.agyModel)?.name ||
+                  c.agyModel ||
+                  'Model'
+                : shortModel}
+            </span>
+            <ChevronDown />
+          </button>
+          <button
+            data-trigger
+            data-effort-trigger
+            title={c.runtime === 'agy' ? 'Effort' : 'Effort and Ultracode'}
+            aria-expanded={checkEffort}
+            className={c.runtime !== 'agy' && c.ultracode ? 'ultra' : ''}
+            disabled={c.runtime === 'agy' && (active(c) || c.loading)}
+            onClick={() => toggle('Effort')}
+          >
+            {c.runtime !== 'agy' && c.ultracode ? <Zap /> : <Gauge />}
+            {c.runtime === 'agy'
+              ? c.agyConfig?.effort?.options.find((o) => o.value === c.agyEffort)?.name || 'Effort'
+              : selectedEffort || 'Effort'}
+            {c.runtime !== 'agy' && c.ultracode ? ' · Ultra' : ''}
+            <ChevronDown />
+          </button>
           {active(c) && !btw ? (
             <button className="send" title="Stop turn (Esc)" onClick={stop}>
               <Square fill="currentColor" />
@@ -1818,7 +1805,7 @@ function App() {
       </div>
       <div className="composerMeta">
         {c.runtime === 'agy' ? (
-          <small>AGY · Default</small>
+          <small>Antigravity · Default</small>
         ) : (
           <button
             className={label === 'bypassPermissions' ? 'dangerMode' : ''}
@@ -1875,9 +1862,22 @@ function App() {
           role="group"
           aria-label={view}
         >
-          {view === 'Model' && (
-            <Models data={data} model={c.model ?? p.model} pick={(id) => settings(p.theme, id)} />
-          )}
+          {view === 'Model' &&
+            (c.runtime === 'agy' ? (
+              <Models
+                data={{
+                  model: c.agyModel || '',
+                  commands: [],
+                  models: c.agyConfig?.model?.options.map((o) => ({ id: o.value, name: o.name })) || [],
+                  note: c.agyConfig?.model ? '' : 'No model list was returned by Antigravity.',
+                }}
+                model={c.agyModel || ''}
+                allowCustom={false}
+                pick={(id) => changeRuntime(c, 'agy', id)}
+              />
+            ) : (
+              <Models data={data} model={c.model ?? p.model} pick={(id) => settings(p.theme, id)} />
+            ))}
           {view === 'Permissions' && (
             <>
               <p>Applies to your next turn. Existing rules and hooks still apply.</p>
@@ -1912,7 +1912,18 @@ function App() {
                 ))}
             </>
           )}
-          {view === 'Effort' && c && (
+          {view === 'Effort' && c.runtime === 'agy' && (
+            <EffortSlider
+              steps={c.agyConfig?.effort?.options || []}
+              value={c.agyEffort || c.agyConfig?.effort?.currentValue || ''}
+              disabled={c.loading}
+              fallback="Antigravity did not report adjustable effort for this model."
+              apply={(effort) => {
+                if (effort !== c.agyEffort) void changeRuntime(c, 'agy', undefined, effort)
+              }}
+            />
+          )}
+          {view === 'Effort' && c.runtime !== 'agy' && (
             <Efforts
               adaptive={capabilities?.adaptive}
               thinking={c.thinking}
@@ -2073,6 +2084,7 @@ function App() {
         )}
         {agy.body}
         <main
+          data-runtime={c?.runtime || 'claude'}
           style={agy.active ? { display: 'none' } : undefined}
           inert={view === 'Settings' || view === 'Usage Center' || agy.active}
         >
@@ -2126,7 +2138,7 @@ function App() {
                     aria-pressed={isNative}
                     title={
                       c?.runtime === 'agy'
-                        ? 'Open native AGY · terminal changes stay native'
+                        ? 'Open native Antigravity · terminal changes stay native'
                         : 'Open native Claude Code'
                     }
                     onClick={terminal}
@@ -2588,23 +2600,31 @@ function App() {
                 }}
               />
             )}
-            {c?.runtime === 'agy' ? (
-              <button title="Usage Center" onClick={() => setView('Usage Center')}>
-                AGY usage
-              </button>
-            ) : (
-              <>
-                <Tokens total={c?.total} open={() => setView('Usage Center')} />
-                <button onClick={() => toggle('Claude Code')}>
-                  <Globe />
-                  {data.gateway || info?.gateway || 'CLI configuration'}
-                </button>
-              </>
-            )}
+            <span className="statusModel truncate" title={c?.runtime === 'agy' ? c.agyModel : availableModel}>
+              {c?.runtime === 'agy'
+                ? c.agyConfig?.model?.options.find((o) => o.value === c.agyModel)?.name ||
+                  c.agyModel ||
+                  'Model'
+                : shortModel}
+            </span>
+            <ProviderIndicator
+              key={c?.runtime || 'claude'}
+              runtime={c?.runtime || 'claude'}
+              view={provider}
+              model={
+                c?.runtime === 'agy'
+                  ? c.agyConfig?.model?.options.find((o) => o.value === c.agyModel)?.name || c.agyModel || ''
+                  : availableModel
+              }
+              usage={c?.usage}
+              total={c?.total}
+              openCenter={() => setView('Usage Center')}
+            />
           </footer>
         </main>
         {(view === 'Settings' || view === 'Usage Center') && (
           <Settings
+            provider={provider}
             initialPage={view === 'Usage Center' ? 'Usage Center' : 'General'}
             prefs={p}
             c={c}

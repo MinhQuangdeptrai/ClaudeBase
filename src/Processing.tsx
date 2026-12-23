@@ -21,7 +21,7 @@ export function Progress({ chat }: { chat: Chat }) {
           : 'Waiting for permission'
         : !start
           ? chat.runtime === 'agy'
-            ? 'Starting AGY'
+            ? 'Starting Antigravity'
             : 'Starting Claude Code'
           : chat.turn?.tool
             ? chat.turn.tool.name.startsWith('mcp__')

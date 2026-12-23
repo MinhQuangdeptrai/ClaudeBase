@@ -158,7 +158,7 @@ PRAGMA user_version=2;`)
         .run(
           row.id,
           row.native!,
-          data.find((e) => e.kind === 'user')!.text.slice(0, 90) || 'AGY',
+          data.find((e) => e.kind === 'user')!.text.slice(0, 90) || 'Antigravity',
           Date.now(),
           link.uid,
         )
@@ -403,7 +403,7 @@ PRAGMA user_version=2;`)
         return
       }
       if (t.partial) this.entry(id, { kind: 'assistant', text: t.partial })
-      this.entry(id, { kind: 'tool', tool: 'AGY', toolId: e.key, text: e.text })
+      this.entry(id, { kind: 'tool', tool: 'Antigravity', toolId: e.key, text: e.text })
     }
   }
   finish(id: string, status: 'done' | 'stopped' | 'failed', usage?: Usage, error?: string) {

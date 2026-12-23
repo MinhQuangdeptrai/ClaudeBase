@@ -1,4 +1,4 @@
-import { ChevronDown, Orbit, Sparkles } from 'lucide-react'
+import { ChevronDown, Layers } from 'lucide-react'
 import { useRef } from 'react'
 
 export function RuntimeSelector({
@@ -12,7 +12,6 @@ export function RuntimeSelector({
 }) {
   const menu = useRef<HTMLDetailsElement>(null)
   const active = runtime === 'agy'
-  const Icon = active ? Orbit : Sparkles
   return (
     <details
       className="runtimePicker"
@@ -30,14 +29,14 @@ export function RuntimeSelector({
       <summary
         title="Runtime"
         role="button"
-        aria-label={'Runtime · ' + (active ? 'AGY' : 'Claude Code')}
+        aria-label={'Runtime · ' + (active ? 'Antigravity' : 'Claude Code')}
         aria-disabled={disabled}
         onClick={(e) => {
           if (disabled) e.preventDefault()
         }}
       >
-        <Icon />
-        <span>{active ? 'AGY' : 'Claude Code'}</span>
+        <RuntimeMark runtime={runtime} />
+        <span>{active ? 'Antigravity' : 'Claude Code'}</span>
         <ChevronDown />
       </summary>
       <div aria-label="Chat runtimes">
@@ -49,7 +48,7 @@ export function RuntimeSelector({
             select('claude')
           }}
         >
-          <Sparkles /> Claude Code
+          <RuntimeMark runtime="claude" /> Claude Code
         </button>
         <button
           type="button"
@@ -59,9 +58,29 @@ export function RuntimeSelector({
             select('agy')
           }}
         >
-          <Orbit /> Antigravity
+          <RuntimeMark runtime="agy" /> Antigravity
         </button>
       </div>
     </details>
+  )
+}
+
+export function RuntimeMark({ runtime }: { runtime: 'claude' | 'agy' }) {
+  return <i aria-hidden className="runtimeDot" data-runtime-mark={runtime} />
+}
+export function ModelMark({ value }: { value: string }) {
+  const family = /gemini/i.test(value)
+    ? 'Gemini'
+    : /claude|sonnet|opus|haiku/i.test(value)
+      ? 'Claude'
+      : /deepseek/i.test(value)
+        ? 'DeepSeek'
+        : undefined
+  return family ? (
+    <span className="modelMonogram" aria-hidden title={family}>
+      {family[0]}
+    </span>
+  ) : (
+    <Layers aria-hidden />
   )
 }

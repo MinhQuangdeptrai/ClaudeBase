@@ -1,16 +1,31 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useId } from 'react'
 import { Check, CornerDownLeft, SquareTerminal, Zap } from 'lucide-react'
+import { ModelMark } from './RuntimeSelector'
 import type { Catalog } from './catalog'
 import type { Effort } from './shared'
-export function Models({ data, model, pick }: { data: Catalog; model: string; pick: (s: string) => void }) {
+export function Models({
+  data,
+  model,
+  pick,
+  allowCustom = true,
+}: {
+  data: Catalog
+  model: string
+  pick: (s: string) => void
+  allowCustom?: boolean
+}) {
+  const listId = useId()
   const [filter, set] = useState('')
   const [focus, move] = useState(-1)
   const list = useRef<HTMLDivElement>(null)
   const query = filter.trim()
-  const custom = model && !data.models.some((m) => m.id === model) ? [{ id: model, name: model }] : []
-  const rows = [{ id: '', name: 'CLI default' }, ...custom, ...data.models.filter((m) => m.id)].filter(
-    (m) => !query || (m.id + ' ' + m.name).toLowerCase().includes(query.toLowerCase()),
-  )
+  const custom =
+    allowCustom && model && !data.models.some((m) => m.id === model) ? [{ id: model, name: model }] : []
+  const rows = [
+    ...(allowCustom ? [{ id: '', name: 'CLI default' }] : []),
+    ...custom,
+    ...data.models.filter((m) => m.id),
+  ].filter((m) => !query || (m.id + ' ' + m.name).toLowerCase().includes(query.toLowerCase()))
   useEffect(() => {
     list.current?.children[focus]?.scrollIntoView({ block: 'nearest' })
   }, [focus])
@@ -20,7 +35,8 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
         onSubmit={(e) => {
           e.preventDefault()
           if (focus >= 0 && rows[focus]) pick(rows[focus].id)
-          else if (query) pick(query)
+          else if (query && allowCustom) pick(query)
+          else if (rows.length === 1) pick(rows[0].id)
         }}
       >
         <input
@@ -28,9 +44,9 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
           role="combobox"
           aria-autocomplete="list"
           aria-expanded="true"
-          aria-controls="modelList"
-          aria-activedescendant={focus >= 0 ? 'model-' + focus : undefined}
-          placeholder="Filter or enter an exact model ID"
+          aria-controls={listId}
+          aria-activedescendant={focus >= 0 ? listId + '-' + focus : undefined}
+          placeholder={allowCustom ? 'Filter or enter an exact model ID' : 'Search discovered models'}
           aria-label="Find a model"
           value={filter}
           onChange={(e) => {
@@ -51,17 +67,17 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
             }
           }}
         />
-        {query && (
+        {query && allowCustom && (
           <button type="button" onClick={() => pick(query)}>
             Use ID
           </button>
         )}
       </form>
-      <div role="listbox" id="modelList" ref={list}>
+      <div role="listbox" id={listId} ref={list}>
         {rows.map((m, i) => (
           <button
             type="button"
-            id={'model-' + i}
+            id={listId + '-' + i}
             role="option"
             aria-selected={m.id === model}
             className={'option modelitem ' + (focus === i ? 'hover' : '')}
@@ -70,6 +86,7 @@ export function Models({ data, model, pick }: { data: Catalog; model: string; pi
             title={m.id || data.model}
           >
             <b>
+              <ModelMark value={m.id} />
               {m.id ? (m.name !== m.id && m.name.length < 32 ? m.name : shortModel(m.id)) : m.name}
               {m.id === model && <Check />}
             </b>
@@ -87,6 +104,90 @@ export function shortModel(id: string) {
     .at(-1)!
     .replace(/^claude-/, '')
     .replace(/-\d{4,8}$/, '')
+}
+export function EffortSlider({
+  steps,
+  value,
+  disabled,
+  fallback,
+  apply,
+}: {
+  steps: { value: string; name: string }[]
+  value: string
+  disabled?: boolean
+  fallback: string
+  apply: (value: string) => void
+}) {
+  const input = useId()
+  const pending = useRef<number | undefined>(undefined)
+  const [preview, setPreview] = useState<number>()
+  const index =
+    preview ??
+    Math.max(
+      0,
+      steps.findIndex((step) => step.value === value),
+    )
+  const label = steps[index]?.name || 'Effort unavailable'
+  const max = steps.length - 1
+  const finish = (commit: boolean) => {
+    const target = pending.current
+    pending.current = undefined
+    setPreview(undefined)
+    if (commit && target !== undefined && steps[target] && steps[target].value !== value)
+      apply(steps[target].value)
+  }
+  return (
+    <section className="effortControl">
+      <small>Effort</small>
+      <output htmlFor={input}>{label}</output>
+      {!disabled && max > 0 ? (
+        <div className="effortScale">
+          <div className="effortTrack">
+            <i style={{ width: (index / max) * 100 + '%' }} />
+            {steps.map((step, i) => (
+              <button
+                key={step.value}
+                type="button"
+                tabIndex={-1}
+                aria-pressed={index === i}
+                className={i <= index ? 'reached' : ''}
+                style={{ left: (i / max) * 100 + '%' }}
+                onClick={() => apply(step.value)}
+              >
+                {step.name}
+              </button>
+            ))}
+          </div>
+          <input
+            id={input}
+            type="range"
+            aria-label="Effort level"
+            min={0}
+            max={max}
+            step={1}
+            value={index}
+            aria-valuetext={label}
+            onPointerDown={(e) => {
+              pending.current = index
+              e.currentTarget.setPointerCapture(e.pointerId)
+            }}
+            onPointerUp={() => finish(true)}
+            onPointerCancel={() => finish(false)}
+            onLostPointerCapture={() => finish(false)}
+            onChange={(e) => {
+              const next = e.target.valueAsNumber
+              if (pending.current !== undefined) {
+                pending.current = next
+                setPreview(next)
+              } else if (steps[next]) apply(steps[next].value)
+            }}
+          />
+        </div>
+      ) : (
+        <p>{fallback}</p>
+      )}
+    </section>
+  )
 }
 export function Efforts({
   checking,
@@ -109,58 +210,27 @@ export function Efforts({
   ultra?: boolean
   apply: (v?: Effort, u?: boolean) => void
 }) {
-  const set = (v?: Effort) => apply(v, ultra)
-  const stops = [undefined, ...((!locked && levels) || [])]
-  const index = Math.max(0, stops.indexOf(effort))
-  const label = stops[index] ?? 'Default'
-  const max = stops.length - 1
+  const steps = [
+    { value: '', name: 'Default' },
+    ...((!locked && levels) || []).map((value) => ({ value, name: value })),
+  ]
   return (
     <>
-      <section className="effortControl">
-        <small>Effort</small>
-        <output htmlFor="effortLevel">{locked ? 'Managed by Claude Code' : label}</output>
-        {!checking && max > 0 ? (
-          <div className="effortScale">
-            <div className="effortTrack">
-              <i style={{ width: (index / max) * 100 + '%' }} />
-              {stops.map((level, i) => (
-                <button
-                  key={level ?? 'default'}
-                  type="button"
-                  tabIndex={-1}
-                  aria-pressed={index === i}
-                  className={i <= index ? 'reached' : ''}
-                  style={{ left: (i / max) * 100 + '%' }}
-                  onClick={() => set(level)}
-                >
-                  {level ?? 'Default'}
-                </button>
-              ))}
-            </div>
-            <input
-              id="effortLevel"
-              type="range"
-              aria-label="Effort level"
-              min={0}
-              max={max}
-              step={1}
-              value={index}
-              aria-valuetext={label}
-              onChange={(event) => set(stops[event.target.valueAsNumber])}
-            />
-          </div>
-        ) : (
-          <p>
-            {checking
-              ? 'Checking levels with Claude Code…'
-              : locked
-                ? 'Your organization sets the effort level.'
-                : levels
-                  ? 'This model reports no adjustable effort levels.'
-                  : 'No levels reported for this model. Use /effort status in Claude Code to check.'}
-          </p>
-        )}
-      </section>
+      <EffortSlider
+        steps={steps}
+        value={effort || ''}
+        disabled={checking}
+        fallback={
+          checking
+            ? 'Checking levels with Claude Code…'
+            : locked
+              ? 'Your organization sets the effort level.'
+              : levels
+                ? 'This model reports no adjustable effort levels.'
+                : 'No levels reported for this model. Use /effort status in Claude Code to check.'
+        }
+        apply={(value) => apply((value || undefined) as Effort | undefined, ultra)}
+      />
       {adaptive && (
         <label className="thinkingLine">
           Thinking

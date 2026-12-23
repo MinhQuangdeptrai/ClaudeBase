@@ -53,7 +53,7 @@ export function ContextInspector({ chat, changed }: { chat: Chat; changed: () =>
   return (
     <section className="memoryPane" aria-label="Context Inspector">
       <header>
-        <strong>Context Inspector</strong>
+        <strong>Context Inspector · {chat.runtime === 'agy' ? 'Antigravity' : 'Claude Code'}</strong>
         <button onClick={() => refresh(tick + 1)}>Refresh</button>
       </header>
       <small>

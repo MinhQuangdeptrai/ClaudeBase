@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Price, UsageFilter, UsageRow } from './usage'
 import type { Chat } from './state'
 import './memory.css'
+import { ProviderDetails, type ProviderView } from './ProviderUsage'
 
 const api = window.base
 const format = (value: unknown) =>
@@ -23,7 +24,7 @@ function TurnDetails({ row }: { row: UsageRow }) {
   return (
     <details className="memNote">
       <summary>
-        {new Date(row.stamp).toLocaleString()} · {row.runtime === 'agy' ? 'AGY' : 'Claude Code'} ·{' '}
+        {new Date(row.stamp).toLocaleString()} · {row.runtime === 'agy' ? 'Antigravity' : 'Claude Code'} ·{' '}
         {row.model || 'Model unknown'} · {row.status}
       </summary>
       <small>
@@ -112,7 +113,15 @@ const today = () => {
   date.setHours(0, 0, 0, 0)
   return date.getTime()
 }
-export function UsageCenter({ chat }: { chat?: Chat }) {
+export function UsageCenter({
+  chat,
+  provider,
+  model,
+}: {
+  chat?: Chat
+  provider: ProviderView
+  model: string
+}) {
   const [period, setPeriod] = useState('7')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
@@ -162,6 +171,10 @@ export function UsageCenter({ chat }: { chat?: Chat }) {
   const cache = [input?.input, input?.cacheRead, input?.cacheWrite]
   return (
     <div className="usageCenter">
+      <details className="memNote">
+        <summary>Provider account and quota</summary>
+        <ProviderDetails view={provider} model={model} usage={chat?.usage} total={chat?.total} />
+      </details>
       <div className="usageControls">
         <label>
           Range{' '}
@@ -249,7 +262,7 @@ export function UsageCenter({ chat }: { chat?: Chat }) {
           </dl>
           <small>
             Input available for {format(input.tokenCoverage)} submissions. Main-loop request count available
-            for {format(input.requestCoverage)}. AGY request counts and historical terminal usage are
+            for {format(input.requestCoverage)}. Antigravity request counts and historical terminal usage are
             unavailable.
           </small>
         </>

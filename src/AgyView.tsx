@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, useReducer } from 'react'
-import { ArrowUp, Square, ImagePlus, Terminal, Plus, Orbit, X, Layers, Gauge, Workflow } from 'lucide-react'
+import { ArrowUp, Square, ImagePlus, Terminal, Plus, X, Gauge, Workflow } from 'lucide-react'
 import { Prose } from './messages'
 import { stage, discard, type Photo } from './attachments'
 import type { Prefs } from './api'
 import type { AgyConfiguration, AgyEvent, AgyRow, agyInfo } from './agy'
-import { RuntimeSelector } from './RuntimeSelector'
+import { Models, EffortSlider } from './Controls'
+import { RuntimeSelector, RuntimeMark, ModelMark } from './RuntimeSelector'
 import './agy.css'
 const Console = lazy(async () => ({ default: (await import('./TerminalView')).TerminalView }))
 const api = window.base
@@ -34,7 +35,7 @@ export function AgySettings() {
     try {
       const info = await api.agyInfo(action)
       set(
-        'AGY ' +
+        'Antigravity ' +
           info.version +
           ' · ' +
           info.path +
@@ -61,7 +62,7 @@ export function AgySettings() {
         Check model availability
       </button>
       <p>
-        Sign in via agy login in your own terminal. Model selection is per session. AGY uses its own
+        Sign in via agy login in your own terminal. Model selection is per session. Antigravity uses its own
         permissions. Claude panel tools are unavailable.
       </p>
     </>
@@ -76,7 +77,6 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
   const [notice, warn] = useState('')
   const [consoleId, show] = useState('')
   const [options, setOptions] = useState<'model' | 'effort'>()
-  const [search, setSearch] = useState('')
   const [agents, showAgents] = useState(false)
   const area = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -144,10 +144,11 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
   useEffect(() => {
     if (area.current && follow.current) area.current.scrollTop = area.current.scrollHeight
   })
-  async function run(x: Thread, load = false, configure = false) {
+  async function run(x: Thread, load = false, configure = false, model?: string, effort?: string) {
     if (x.execution || x.terminal || x.reading) return
     const prompt = load ? undefined : x.draft.trim()
     if (!load && !prompt) return
+    const previousMessages = x.messages
     if (load) x.messages = []
     const execution = crypto.randomUUID()
     x.execution = execution
@@ -165,12 +166,14 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
         id: x.id,
         execution,
         prompt,
-        model: x.model,
-        effort: configure || prompt ? x.effort : undefined,
+        model: model ?? x.model,
+        effort: effort ?? (prompt ? x.effort : undefined),
         configure: configure ? true : undefined,
         imageIds: prompt ? x.photos.map((photo) => photo.id) : undefined,
       })
       x.native = result.native
+      x.model = result.model
+      x.effort = result.effort
       x.loaded = !!x.native && (!load || result.state !== 'stopped' || x.messages.length > 0)
       x.state = result.state
       if (prompt) {
@@ -178,6 +181,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
         x.photos = []
       }
     } catch (e) {
+      if (load) x.messages = previousMessages
       x.state = 'Failed'
       x.error = reason(e)
       const row = (await api.prefs()).agy?.find((r) => r.id === x.id)
@@ -243,7 +247,6 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
   const modelLabel = modelOptions.find((m) => m.value === t?.model)?.name || t?.model || 'Native default'
   const effortOptions = t?.configuration?.effort
   function selectOptions(kind: 'model' | 'effort') {
-    setSearch('')
     setOptions((previous) => (previous === kind ? undefined : kind))
     if (kind === 'model' && !modelOptions.length) void discover(true)
     if (kind === 'effort' && t && !t.configuration && !locked) void run(t, true, true)
@@ -260,18 +263,18 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
     sidebar: cwd && (
       <div className="agyList">
         <button
-          title="New AGY session"
+          title="New Antigravity session"
           className="row"
           onClick={() => window.dispatchEvent(new Event('new-agy'))}
         >
-          <Orbit />
-          New AGY session
+          <RuntimeMark runtime="agy" />
+          New Antigravity session
           <Plus />
         </button>
         {rows.map((x) => (
           <button key={x.id} className={'row ' + (t === x ? 'selected' : '')} onClick={() => open(x)}>
-            <Orbit />
-            <span className="truncate">AGY · {(x.native || x.id).slice(0, 8)}</span>
+            <RuntimeMark runtime="agy" />
+            <span className="truncate">Antigravity · {(x.native || x.id).slice(0, 8)}</span>
             <small>{x.terminal ? 'CLI' : x.state}</small>
           </button>
         ))}
@@ -280,6 +283,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
     body: (
       <main
         className="agyMain"
+        data-runtime="agy"
         style={{ display: t ? 'flex' : 'none' }}
         onDrop={(e) => {
           e.preventDefault()
@@ -296,8 +300,8 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
       >
         {t && (
           <header className="bar">
-            <Orbit />
-            <b>AGY {info?.version}</b>
+            <RuntimeMark runtime="agy" />
+            <b>Antigravity {info?.version}</b>
             <span className="truncate">
               {cwd.split('\\').at(-1)} · {t.state}
             </span>
@@ -316,7 +320,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
               <Terminal />
               Native CLI
             </button>
-            <button title="Close AGY view" onClick={hide}>
+            <button title="Close Antigravity view" onClick={hide}>
               <X />
             </button>
           </header>
@@ -340,7 +344,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                   x.terminal = false
                   show((current) => (current === x.id ? '' : current))
                   if (code) {
-                    x.error = msg || 'AGY exited · ' + code
+                    x.error = msg || 'Antigravity exited · ' + code
                     paint()
                   } else void run(x, true)
                 }}
@@ -359,8 +363,8 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
             >
               {!t.messages.length && (
                 <div className="agyEmpty">
-                  <Orbit />
-                  <h2>AGY</h2>
+                  <RuntimeMark runtime="agy" />
+                  <h2>Antigravity</h2>
                   <p>{t.execution ? t.state : 'Native Antigravity session'}</p>
                   <small>Default permissions · Claude panel control unavailable</small>
                 </div>
@@ -389,7 +393,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
             )}
             {t.terminal ? (
               <div className="runtimeNotice">
-                AGY Native CLI owns input · Exit the CLI before sending messages.
+                Antigravity Native CLI owns input · Exit the CLI before sending messages.
               </div>
             ) : (
               <div
@@ -418,8 +422,8 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                 <textarea
                   key={t.id}
                   autoFocus
-                  aria-label="AGY prompt"
-                  placeholder="Message AGY…"
+                  aria-label="Antigravity prompt"
+                  placeholder="Message Antigravity…"
                   disabled={locked}
                   value={t.draft}
                   onChange={(e) => {
@@ -445,7 +449,11 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                       e.target.value = ''
                     }}
                   />
-                  <button title="Attach AGY images" disabled={locked} onClick={() => input.current?.click()}>
+                  <button
+                    title="Attach Antigravity images"
+                    disabled={locked}
+                    onClick={() => input.current?.click()}
+                  >
                     <ImagePlus />
                   </button>
                   <div className="spacer" />
@@ -484,17 +492,17 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                     }}
                   />
                   <button
-                    title={t.model || 'AGY model'}
-                    aria-label={'AGY model · ' + modelLabel}
+                    title={t.model || 'Antigravity model'}
+                    aria-label={'Antigravity model · ' + modelLabel}
                     aria-expanded={options === 'model'}
                     disabled={locked}
                     onClick={() => selectOptions('model')}
                   >
-                    <Layers />
+                    <ModelMark value={t.model || ''} />
                     <span className="truncate">{modelLabel}</span>
                   </button>
                   <button
-                    title="AGY effort"
+                    title="Antigravity effort"
                     aria-expanded={options === 'effort'}
                     onClick={() => selectOptions('effort')}
                   >
@@ -503,7 +511,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                   </button>
                   {t.execution ? (
                     <button
-                      title="Stop AGY"
+                      title="Stop Antigravity"
                       onClick={() => {
                         if (t.execution) {
                           t.state = 'Stopping'
@@ -520,7 +528,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                   ) : (
                     <button
                       className="send"
-                      title="Send to AGY"
+                      title="Send to Antigravity"
                       disabled={locked || !t.draft.trim()}
                       onClick={() => run(t)}
                     >
@@ -531,80 +539,41 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
                 {options && (
                   <section
                     className="agyOptions"
-                    aria-label={options === 'model' ? 'Choose AGY model' : 'Choose AGY effort'}
+                    aria-label={
+                      options === 'model' ? 'Choose Antigravity model' : 'Choose Antigravity effort'
+                    }
                   >
                     {options === 'model' ? (
-                      <>
-                        <header>
-                          <input
-                            aria-label="Search AGY models"
-                            placeholder="Search name or ID"
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                          />
-                          <button disabled={locked} onClick={() => void run(t, true, true)}>
-                            Refresh
-                          </button>
-                        </header>
-                        {modelOptions
-                          .filter((model) =>
-                            (model.name + ' ' + model.value).toLowerCase().includes(search.toLowerCase()),
-                          )
-                          .map((model) => (
-                            <button
-                              className="row"
-                              disabled={locked}
-                              key={model.value}
-                              aria-pressed={t.model === model.value}
-                              onClick={() => {
-                                if (t.model !== model.value) {
-                                  t.model = model.value
-                                  t.effort = undefined
-                                  t.configuration = undefined
-                                  void run(t, true, true)
-                                }
-                                setOptions(undefined)
-                              }}
-                            >
-                              <span>
-                                {model.name}
-                                <small>{model.value}</small>
-                              </span>
-                            </button>
-                          ))}
-                      </>
+                      <Models
+                        allowCustom={false}
+                        data={{
+                          model: t.model || '',
+                          commands: [],
+                          models: modelOptions.map((o) => ({ id: o.value, name: o.name })),
+                          note: locked ? 'Loading native models…' : undefined,
+                        }}
+                        model={t.model || ''}
+                        pick={(id) => {
+                          if (!locked && id !== t.model) void run(t, true, true, id)
+                          setOptions(undefined)
+                        }}
+                      />
                     ) : (
-                      <>
-                        {effortOptions ? (
-                          <>
-                            <small>Native setting · {effortOptions.currentValue}</small>
-                            {effortOptions.options.map((choice) => (
-                              <button
-                                className="row"
-                                key={choice.value}
-                                disabled={locked}
-                                aria-pressed={(t.effort || effortOptions.currentValue) === choice.value}
-                                onClick={() => {
-                                  t.effort = choice.value
-                                  void run(t, true, true)
-                                }}
-                              >
-                                {choice.name}
-                              </button>
-                            ))}
-                          </>
-                        ) : (
-                          <p>
-                            {locked
-                              ? 'Checking Antigravity…'
-                              : 'AGY has reported no effort options for this model.'}
-                          </p>
-                        )}
-                        <button disabled={locked} onClick={() => void run(t, true, true)}>
-                          Check runtime
-                        </button>
-                      </>
+                      <EffortSlider
+                        steps={effortOptions?.options || []}
+                        value={effortOptions?.currentValue || t.effort || ''}
+                        disabled={locked}
+                        fallback={
+                          locked ? 'Checking Antigravity…' : 'No adjustable effort options were reported.'
+                        }
+                        apply={(effort) => {
+                          if (effort !== t.effort) void run(t, true, true, undefined, effort)
+                        }}
+                      />
                     )}
+                    <button disabled={locked} onClick={() => void run(t, true, true)}>
+                      Refresh native settings
+                    </button>
                   </section>
                 )}
               </div>

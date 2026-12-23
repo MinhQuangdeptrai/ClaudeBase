@@ -11,6 +11,7 @@ const events =
   )
 const methods = [
   'link',
+  'providerStatus',
   'contextPreview',
   'usage',
   'usagePrice',

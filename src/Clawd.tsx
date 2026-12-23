@@ -349,16 +349,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       ),
     )
   }, [beat])
-  if (!lib)
-    return large && lib === null ? (
-      <button
-        className="petMissing"
-        title="Local Claude Pet sprites.ts missing or incompatible. Choose a supported copy."
-        onClick={locatePet}
-      >
-        Claude Pet unavailable · Locate file
-      </button>
-    ) : null
+  if (!lib) return null
   const pet = (
     <canvas
       width={48}

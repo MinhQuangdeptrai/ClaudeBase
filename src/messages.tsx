@@ -1,3 +1,4 @@
+import { RuntimeMark } from './RuntimeSelector'
 import { measurements } from './performance'
 import math from 'remark-math'
 import { useLayoutEffect, memo, useState, useRef, useEffect, isValidElement, type ReactNode } from 'react'
@@ -338,7 +339,8 @@ const Row = memo(function Row({
     return (
       <article data-message={e.messageId || rowKey(e)}>
         {e.runtime && (
-          <small className="runtimeCredit" title={e.model}>
+          <small className="runtimeCredit" data-credit={e.runtime} title={e.model}>
+            <RuntimeMark runtime={e.runtime} />
             {e.runtime === 'agy' ? 'Antigravity' : 'Claude Code'}
           </small>
         )}

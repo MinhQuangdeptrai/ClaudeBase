@@ -1,0 +1,193 @@
+/* Scope accents to the active controls and explicitly attributed messages. */
+:root {
+  --claude-accent: #d97757;
+  --antigravity-accent: #8ab4f8;
+  --runtime-accent: var(--claude-accent);
+  --runtime-on-accent: #101216;
+}
+[data-runtime='agy'],
+[data-credit='agy'],
+[data-runtime-mark='agy'] {
+  --runtime-accent: var(--antigravity-accent);
+}
+[data-runtime-mark='claude'],
+[data-credit='claude'] {
+  --runtime-accent: var(--claude-accent);
+}
+.runtimeDot {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  flex: none;
+  border-radius: 50%;
+  background: var(--runtime-accent);
+}
+.runtimeCredit .runtimeDot {
+  margin-inline-end: 6px;
+}
+.modelMonogram {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--sub);
+  border-radius: 4px;
+  background: var(--over);
+  font-size: 10px;
+  font-weight: 650;
+}
+[data-runtime] :is(.dock, .agyDock, .working, .status, .usageCenter) {
+  --brand: var(--runtime-accent);
+}
+.sessionTab[data-runtime].selected {
+  box-shadow: inset 0 -1px var(--runtime-accent);
+}
+.dock .send,
+.agyDock .send {
+  background: var(--runtime-accent);
+  color: var(--runtime-on-accent);
+  transition: background-color 120ms ease;
+}
+.dock .compose:focus-within {
+  border-color: color-mix(in srgb, var(--runtime-accent) 65%, var(--line));
+}
+.dock :is([data-model-trigger], [data-effort-trigger], .runtimePicker[open] > summary),
+.runtimePicker button[aria-current='true'],
+.dock .modelitem[aria-selected='true'] b,
+.modelitem[aria-selected='true'] svg {
+  color: var(--runtime-accent);
+}
+.runtimePicker > summary:focus-visible,
+.providerMenu > summary:focus-visible {
+  outline: 2px solid var(--runtime-accent);
+  outline-offset: 2px;
+}
+[data-runtime] .effortTrack .reached {
+  color: var(--runtime-accent);
+}
+[data-runtime='agy'] .effortMenu {
+  --brand: var(--runtime-accent);
+}
+.statusModel {
+  max-width: min(130px, 16vw);
+  color: var(--sub);
+}
+.providerMenu {
+  flex: none;
+  position: relative;
+  color: var(--runtime-accent);
+}
+.providerMenu summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  gap: 7px;
+  padding: 4px 7px;
+  border-radius: 6px;
+}
+.providerMenu summary:hover,
+.providerMenu[open] summary {
+  background: var(--over);
+}
+.providerMenu .providerDetails {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 21;
+  width: min(355px, calc(100vw - 24px));
+  max-height: min(500px, 70vh);
+  overflow: auto;
+  padding: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0005;
+  color: var(--text);
+}
+.providerDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 12px;
+}
+.providerDetails :is(header, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.providerDetails :is(button, select) {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 6px;
+}
+.providerDetails small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.35;
+}
+.providerDetails section {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.providerDetails section > small {
+  margin: 3px 0;
+}
+.providerDetails dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+}
+.providerDetails dd {
+  margin: 0;
+  text-align: right;
+}
+.providerDetails p {
+  margin: 0;
+}
+.balanceAmount {
+  font-size: 15px;
+  font-weight: 600;
+}
+.quotaBucket {
+  padding: 6px 0;
+}
+.quotaBucket progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 3px 0;
+  accent-color: var(--runtime-accent);
+}
+[data-model-trigger] {
+  max-width: min(215px, 21vw);
+}
+@media (max-width: 1000px) {
+  .providerTokens {
+    display: none;
+  }
+  .statusModel {
+    max-width: 90px;
+  }
+}
+@media (max-width: 900px) {
+  .compose footer {
+    flex-wrap: wrap;
+  }
+  .compose footer .spacer {
+    min-width: 0;
+  }
+  .status .panelAccess {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock .send,
+  .agyDock .send {
+    transition: none;
+  }
+}

@@ -13,6 +13,7 @@ export type AgyRow = {
   native?: string
   model?: string
   effort?: string
+  efforts?: Record<string, string>
   state: 'running' | 'done' | 'failed' | 'stopped' | 'interrupted'
 }
 export type AgyEvent = {
@@ -60,6 +61,16 @@ export function agyConfiguration(options: unknown): AgyConfiguration {
   }
   return { model: read('model'), effort: read('thought_level') }
 }
+export function agyTerminalArgs(row: AgyRow) {
+  const args = ['--conversation', row.native!]
+  if (row.model && /^[\w./:\[\]-]{1,180}$/.test(row.model) && !row.model.startsWith('-'))
+    args.push('--model', row.model)
+  // CLI 1.6.3 documents these literals. ACP can also return Extra,
+  // which has no verified equivalent in the CLI flags.
+  if (row.effort && ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(row.effort))
+    args.push('--effort', row.effort)
+  return args
+}
 export const validId = (x: unknown): x is string =>
   typeof x === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
 export function claudeEnv(env: NodeJS.ProcessEnv = process.env) {
@@ -92,7 +103,7 @@ export function locateAgy(override = '', env = process.env) {
       const exe = realpathSync(path)
       if (basename(exe).toLowerCase() === 'agy.exe' && statSync(exe).isFile()) return exe
     } catch {}
-  throw Error('AGY unavailable. Choose agy.exe under Settings → AGY.')
+  throw Error('Antigravity unavailable. Choose agy.exe under Settings → Antigravity.')
 }
 export function loadedModel(
   saved: string | undefined,
@@ -130,18 +141,18 @@ export async function agyInfo(override: string, models = false) {
   } catch {
     throw Error(
       models
-        ? 'AGY model discovery failed. Check native login or connectivity.'
-        : 'AGY version check failed.',
+        ? 'Antigravity model discovery failed. Check native login or connectivity.'
+        : 'Antigravity version check failed.',
     )
   }
 }
 export function describeFailure(message: string) {
   if (/login|sign.?in|unauth|credential|authenticat|401/i.test(message))
-    return 'AGY authentication required. Run agy login separately.'
-  if (/quota|429|resource.exhausted/i.test(message)) return 'AGY quota exhausted or rate limited.'
+    return 'Antigravity authentication required. Run agy login separately.'
+  if (/quota|429|resource.exhausted/i.test(message)) return 'Antigravity quota exhausted or rate limited.'
   if (/not found|unknown session/i.test(message))
-    return 'AGY conversation unavailable. Check account and workspace.'
-  return 'AGY request failed. Check native login, permissions and connection.'
+    return 'Antigravity conversation unavailable. Check account and workspace.'
+  return 'Antigravity request failed. Check native login, permissions and connection.'
 }
 const supervisor = join(
   /[\\/]app\.asar[\\/]/.test(import.meta.dirname) ? process.resourcesPath : join(import.meta.dirname, '..'),
@@ -156,7 +167,7 @@ export class AgyTurn {
     this.abort.abort()
   }
   approve(key: string, yes: boolean) {
-    if (!this.reply || key !== this.reply.key) throw Error('Expired AGY approval.')
+    if (!this.reply || key !== this.reply.key) throw Error('Expired Antigravity approval.')
     this.reply.answer(yes)
   }
   async run(
@@ -190,22 +201,22 @@ export class AgyTurn {
     }
     const closed = new Promise<void>((resolve) => {
       child.once('spawn', () => trace('cli', 'spawn', fields))
-      child.once('error', () => fail('Could not launch AGY.'))
+      child.once('error', () => fail('Could not launch Antigravity.'))
       child.once('close', (code) => {
         ended = true
         trace('cli', code === 0 || signal.aborted ? 'exit' : 'failure', { ...fields, exitCode: code ?? -1 })
-        waiting?.reject(Error('AGY exited before completion (' + code + ').'))
+        waiting?.reject(Error('Antigravity exited before completion (' + code + ').'))
         resolve()
       })
     })
     const write = (obj: object) => {
       if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\n')
     }
-    child.stdin.on('error', () => fail('AGY connection lost.'))
+    child.stdin.on('error', () => fail('Antigravity connection lost.'))
     const output = (type: AgyEvent['type'], value: string, key?: string) => {
       if (signal.aborted) return
       bytes += value.length
-      if (bytes > 4000000) throw Error('AGY output limit reached.')
+      if (bytes > 4000000) throw Error('Antigravity output limit reached.')
       emit({ runtime: 'agy', id, execution, type, text: redact(value), key })
     }
     const handle = (msg: any) => {
@@ -237,7 +248,7 @@ export class AgyTurn {
         }
         output(
           'permission',
-          String(p.toolCall?.title || 'AGY tool') +
+          String(p.toolCall?.title || 'Antigravity tool') +
             '\n' +
             JSON.stringify(p.toolCall?.rawInput ?? {}).slice(0, 4096),
           key,
@@ -272,12 +283,15 @@ export class AgyTurn {
           if (line) handle(JSON.parse(line))
         }
       } catch {
-        fail('AGY sent invalid or oversized data.')
+        fail('Antigravity sent invalid or oversized data.')
       }
     })
     const rpc = async (method: string, params: object) => {
-      if (signal.aborted || ended) throw Error('AGY is no longer running.')
-      const timer = setTimeout(() => fail('AGY timed out.'), method === 'session/prompt' ? 1800000 : 40000)
+      if (signal.aborted || ended) throw Error('Antigravity is no longer running.')
+      const timer = setTimeout(
+        () => fail('Antigravity timed out.'),
+        method === 'session/prompt' ? 1800000 : 40000,
+      )
       try {
         return await new Promise<any>((resolve, reject) => {
           waiting = { id: ++seq, resolve, reject }
@@ -299,17 +313,18 @@ export class AgyTurn {
         clientCapabilities: {},
         clientInfo: { name: 'ClaudeBase', version: '2.0' },
       })
-      if (init?.protocolVersion !== 1) throw Error('Unsupported AGY protocol.')
-      if (row.native && !init.agentCapabilities?.loadSession) throw Error('AGY cannot restore this session.')
+      if (init?.protocolVersion !== 1) throw Error('Unsupported Antigravity protocol.')
+      if (row.native && !init.agentCapabilities?.loadSession)
+        throw Error('Antigravity cannot restore this session.')
       if (images.length && !init.agentCapabilities?.promptCapabilities?.image)
-        throw Error('AGY does not support image input.')
+        throw Error('Antigravity does not support image input.')
       const config = await rpc(row.native ? 'session/load' : 'session/new', {
         cwd,
         mcpServers: [],
         ...(row.native ? { sessionId: row.native } : {}),
       })
       if (!validId(config?.sessionId) || (row.native && row.native !== config.sessionId))
-        throw Error('Unexpected AGY session identity.')
+        throw Error('Unexpected Antigravity session identity.')
       row.native = config.sessionId
       let choices = agyConfiguration(config.configOptions)
       const setOption = async (configId: string, value: string) => {
@@ -317,45 +332,48 @@ export class AgyTurn {
         return agyConfiguration(result?.configOptions)
       }
       if (prompt && config.modes?.currentModeId !== 'default')
-        throw Error('AGY requires Default mode. Check native settings.')
+        throw Error('Antigravity requires Default mode. Check native settings.')
       if ((prompt || configure) && model && choices.model?.options.some((o) => o.value === model)) {
         if (model !== choices.model.currentValue) choices = await setOption(choices.model.id, model)
-        if (choices.model?.currentValue !== model) throw Error('AGY did not confirm the selected model.')
+        if (choices.model?.currentValue !== model)
+          throw Error('Antigravity did not confirm the selected model.')
       } else if ((prompt || configure) && model && model !== config.models?.currentModelId) {
         if (!config.models?.availableModels?.some((m: any) => m.modelId === model))
-          throw Error('Model unavailable for this AGY session.')
+          throw Error('Model unavailable for this Antigravity session.')
         await rpc('session/set_model', { sessionId: row.native, modelId: model })
         // The legacy method returns no model-specific options.
         choices = {}
       }
-      emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
-      row.model =
+      // Keep a newly allocated native identity even if configuration is rejected.
+      save()
+      const effectiveModel =
         prompt || configure
           ? model || choices.model?.currentValue || config.models?.currentModelId
-          : choices.model?.options.some((o) => o.value === model)
-            ? model
-            : loadedModel(model, config.models) || choices.model?.currentValue
+          : choices.model?.currentValue || loadedModel(model, config.models)
+      if (prompt || configure) {
+        const saved = effectiveModel
+          ? (row.efforts?.[effectiveModel] ?? (row.model === effectiveModel ? row.effort : undefined))
+          : undefined
+        const preferred =
+          effort || (choices.effort?.options.some((o) => o.value === saved) ? saved : undefined)
+        if (preferred) {
+          if (!choices.effort?.options.some((o) => o.value === preferred))
+            throw Error(
+              'Antigravity does not offer that effort for the selected model. Recheck Effort before sending.',
+            )
+          if (preferred !== choices.effort.currentValue)
+            choices = await setOption(choices.effort.id, preferred)
+          if (choices.effort?.currentValue !== preferred)
+            throw Error('Antigravity did not confirm the selected effort.')
+          trace('session', 'effort-applied', { ...fields, method: 'agyRun' })
+        }
+        row.effort = choices.effort?.currentValue
+        if (effectiveModel && row.effort) row.efforts = { ...row.efforts, [effectiveModel]: row.effort }
+      }
+      row.model = effectiveModel
       save()
-      if ((prompt || configure) && effort) {
-        if (!choices.effort?.options.some((level) => level.value === effort))
-          throw Error('AGY does not offer that effort for the selected model. Recheck Effort before sending.')
-        if (effort !== choices.effort.currentValue) choices = await setOption(choices.effort.id, effort)
-        if (choices.effort?.currentValue !== effort) throw Error('AGY did not confirm the selected effort.')
-        emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
-        trace('session', 'effort-applied', { ...fields, method: 'agyRun' })
-      }
-      if (prompt || configure) row.effort = effort
-      else if (row.model !== choices.model?.currentValue) {
-        emit({
-          runtime: 'agy',
-          id,
-          execution,
-          type: 'configuration',
-          text: '',
-          configuration: { model: choices.model },
-        })
-      }
-      output('model', row.model || 'AGY default')
+      emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
+      output('model', row.model || 'Antigravity default')
       trace('session', 'init', fields)
       if (!prompt) return
       loading = false
@@ -368,7 +386,7 @@ export class AgyTurn {
         ],
       })
       if (result?.stopReason !== 'end_turn' && !signal.aborted)
-        throw Error('AGY stopped without completing the turn.')
+        throw Error('Antigravity stopped without completing the turn.')
     } finally {
       this.reply = undefined
       child.stdin.end()

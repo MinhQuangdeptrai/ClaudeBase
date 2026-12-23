@@ -118,7 +118,8 @@ export function MemoryPanel({ chat }: { chat: Chat }) {
             {data?.audits.map((a) => (
               <details key={a.seq}>
                 <summary>
-                  #{a.seq} → {a.runtime} · {a.status} · ~{Math.ceil(a.context.length / 4)} tokens
+                  #{a.seq} → {a.runtime === 'agy' ? 'Antigravity' : 'Claude Code'} · {a.status} · ~
+                  {Math.ceil(a.context.length / 4)} tokens
                 </summary>
                 <small>
                   {new Date(a.stamp).toLocaleString()} · since #{a.cursor} · turn input{' '}

@@ -40,6 +40,12 @@ export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').inst
   result: string
 }
 export interface API {
+  providerStatus(
+    cwd: string,
+    runtime: 'claude' | 'agy',
+    force?: boolean,
+    minutes?: number,
+  ): Promise<import('./provider-usage').ProviderSnapshot>
   contextPreview(
     cwd: string,
     id: string,

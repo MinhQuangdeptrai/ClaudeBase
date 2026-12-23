@@ -5,6 +5,7 @@ import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
 import type { Chat } from './state'
 import { locatePet } from './Clawd'
+import type { ProviderView } from './ProviderUsage'
 import { UsageCenter } from './UsageCenter'
 type Switch = [boolean, (next: boolean) => void]
 function Toggle({ value: [on, change], title }: { value: Switch; title: string }) {
@@ -16,6 +17,7 @@ function Toggle({ value: [on, change], title }: { value: Switch; title: string }
   )
 }
 export function Settings({
+  provider,
   initialPage,
   prefs,
   model,
@@ -32,6 +34,7 @@ export function Settings({
   terminal,
   permission,
 }: {
+  provider: ProviderView
   initialPage?: string
   prefs: Prefs
   fallbackModels: React.ReactNode
@@ -56,7 +59,7 @@ export function Settings({
     </button>
   )
   const pages = [
-    ['AGY', 'runtime antigravity model path', <AgySettings />],
+    ['Antigravity', 'runtime antigravity model path', <AgySettings />],
     [
       'General',
       'browser links external default',
@@ -176,7 +179,11 @@ export function Settings({
         </button>
       </>,
     ],
-    ['Usage Center', 'tokens cache cost billing export', <UsageCenter chat={c} />],
+    [
+      'Usage Center',
+      'tokens cache cost billing export',
+      <UsageCenter chat={c} provider={provider} model={c?.runtime === 'agy' ? c.agyModel || '' : model} />,
+    ],
     [
       'Advanced',
       'claude code console CLI installation session authentication diagnostics raw',
@@ -205,7 +212,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 2.0 RC2</h3>
+        <h3>ClaudeBase 2.0 RC3</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

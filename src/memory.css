@@ -40,7 +40,6 @@
 .memoryPane textarea,
 .memoryPane input:not([type='checkbox']),
 .memoryPane select,
-.linkedSelect,
 .memNote,
 .switchBox {
   color: inherit;
@@ -85,16 +84,6 @@
   margin: 6px auto;
   font-size: 13px;
   flex-wrap: wrap;
-}
-.linkedSelect {
-  max-width: min(18vw, 175px);
-  font-size: 13px;
-  cursor: pointer;
-  text-overflow: ellipsis;
-}
-.linkedSelect option {
-  background: var(--panel);
-  color: inherit;
 }
 .linkStatus {
   font-size: 12px;

@@ -1,12 +1,13 @@
 import { Continuity, type ContextOptions } from './continuity'
 import { beforeOpen, restore } from './storage'
+import { ProviderUsage } from './provider-usage'
 import { exportUsage, type UsageFilter } from './usage'
 import { safe } from './redact'
 import { Vault } from './vault'
 let vault: Vault
 let book: Continuity
 import { startLog, trace } from './telemetry'
-import { AgyTurn, agyInfo, locateAgy, validId, type AgyRow } from './agy'
+import { AgyTurn, agyInfo, agyTerminalArgs, locateAgy, validId, type AgyRow } from './agy'
 import { serveDiagnostics } from './diagnostic-pipe'
 import { freemem } from 'node:os'
 import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
@@ -361,7 +362,7 @@ let disposeFiles: (() => void) | undefined
 const agyTurns = new Map<string, { execution: string; turn: AgyTurn }>()
 function agyOwner(id: string, execution: string) {
   const entry = agyTurns.get(uuid(id))
-  check(entry && entry.execution === uuid(execution), 'Expired AGY execution.')
+  check(entry && entry.execution === uuid(execution), 'Expired Antigravity execution.')
   return entry.turn
 }
 function agyFree(cwd: string) {
@@ -382,7 +383,14 @@ async function importExisting(cwd: string, id: string) {
   }
   book.importNative(cwd, id, page, item.customTitle || item.summary || item.firstPrompt || 'Session')
 }
+const providerUsage = new ProviderUsage()
 const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser' | 'onAgy'> = {
+  async providerStatus(cwd, runtime, force = false, minutes = 5) {
+    if (cwd) root(cwd)
+    check(runtime === 'claude' || runtime === 'agy')
+    check(typeof force === 'boolean' && Number.isInteger(minutes) && minutes >= 1 && minutes <= 60)
+    return providerUsage.read(cwd, runtime, prefs.agyPath || '', force, minutes)
+  },
   async usage(filter) {
     return book.ledger.read(usageFilter(filter))
   },
@@ -465,7 +473,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       const choice = await dialog.showOpenDialog(win, {
         title: 'Choose trusted agy.exe',
         properties: ['openFile'],
-        filters: [{ name: 'AGY', extensions: ['exe'] }],
+        filters: [{ name: 'Antigravity', extensions: ['exe'] }],
       })
       if (!choice.canceled) path = choice.filePaths[0]
     }
@@ -502,7 +510,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
             'contextOptions',
           ].includes(key),
         ),
-      'Invalid AGY request.',
+      'Invalid Antigravity request.',
     )
     const { id, execution, cwd, prompt, imageIds } = request
     uuid(id)
@@ -510,7 +518,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     contextOptions(request.contextOptions)
     root(cwd)
     agyFree(cwd)
-    check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'AGY session busy.')
+    check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'Antigravity session busy.')
     if (prompt !== undefined) check(text(prompt, 200000).trim())
     if (request.model !== undefined) model(request.model)
     if (request.effort !== undefined) model(request.effort)
@@ -526,14 +534,14 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     const path = locateAgy(prefs.agyPath)
     const rows = (prefs.agy ??= [])
     let row = rows.find((x) => x.id === id)
-    check(!row || (row.cwd === cwd && row.link === request.link), 'Wrong AGY workspace.')
-    if (link?.acp && row) check(row.native === link.acp, 'AGY native association changed.')
+    check(!row || (row.cwd === cwd && row.link === request.link), 'Wrong Antigravity workspace.')
+    if (link?.acp && row) check(row.native === link.acp, 'Antigravity native association changed.')
     if (!row) {
-      check(prompt || request.configure, 'AGY session missing.')
+      check(prompt || request.configure, 'Antigravity session missing.')
       row = { id, cwd, state: 'running', link: link?.id, native: link?.acp || undefined }
       rows.unshift(row)
     }
-    check(prompt || request.configure || validId(row.native), 'No saved AGY conversation.')
+    check(prompt || request.configure || validId(row.native), 'No saved Antigravity conversation.')
     const legacy: import('./shared').Entry[] = []
     if (request.adopt) {
       check(!request.link && !request.configure && !prompt && row.native && !row.link)
@@ -552,7 +560,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         save()
       }
       const blocks = imageIds?.length ? images?.take(link?.id || id, imageIds) : []
-      check(blocks, 'Cannot read AGY images.')
+      check(blocks, 'Cannot read Antigravity images.')
       if (link && prompt) {
         if (!link.time) await importExisting(cwd, link.id)
         const git = await review.overview(cwd).catch(() => undefined)
@@ -593,7 +601,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
             if (e.type === 'assistant' && last?.kind === 'assistant') last.text += e.text
             else if (e.type === 'assistant' || e.type === 'user') legacy.push({ kind: e.type, text: e.text })
             else if (e.type === 'tool')
-              legacy.push({ kind: 'tool', tool: 'AGY', toolId: e.key, text: e.text })
+              legacy.push({ kind: 'tool', tool: 'Antigravity', toolId: e.key, text: e.text })
           }
           if (prompt) book.agy(link?.id || id, e)
           if (!win.isDestroyed()) win.webContents.send('agy', e)
@@ -604,7 +612,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       if (request.adopt) {
         check(
           !turn.cancelled && legacy.some((e) => e.kind === 'user'),
-          'AGY did not expose the original messages. Continue in its native view.',
+          'Antigravity did not expose the original messages. Continue in its native view.',
         )
         book.adopt(cwd, request.adopt, row, legacy)
         row.link = request.adopt
@@ -692,8 +700,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         check(native.runtime === 'agy')
         agyFree(cwd)
         const row = prefs.agy?.find((r) => r.id === id && r.cwd === cwd)
-        check(row && validId(row.native), 'No AGY conversation to resume.')
-        const key = ptys.start(cwd, cols, rows, locateAgy(prefs.agyPath), ['--conversation', row.native])
+        check(row && validId(row.native), 'No Antigravity conversation to resume.')
+        const key = ptys.start(cwd, cols, rows, locateAgy(prefs.agyPath), agyTerminalArgs(row))
         terminals.add(cwd)
         nativeOwners.set(key, cwd)
         agyTerminals.set(key, id)
@@ -1125,7 +1133,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           'claude',
           prompt,
           r.model,
-          { model: r.model, effort: r.effort, ultracode: r.ultracode, thinking: r.thinking },
+          { model: r.model, effort: r.effort, ultracode: r.ultracode, thinking: r.thinking, mode: r.mode },
           blocks?.length || 0,
           git,
           !!r.background || prompt.startsWith('/'),

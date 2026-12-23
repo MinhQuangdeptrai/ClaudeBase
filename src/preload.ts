@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { API } from './api'
 const methods: (keyof API)[] = [
+  'providerStatus',
   'contextPreview',
   'usage',
   'usagePrice',
