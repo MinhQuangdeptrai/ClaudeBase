@@ -40,8 +40,20 @@ export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').inst
   result: string
 }
 export interface API {
+  contextPreview(
+    cwd: string,
+    id: string,
+    draft: import('./continuity').ContextDraft,
+  ): Promise<ReturnType<import('./continuity').Continuity['preview']>>
+  usage(filter: import('./usage').UsageFilter): Promise<ReturnType<import('./usage').Ledger['read']>>
+  usagePrice(price: import('./usage').Price): Promise<void>
+  usageExport(filter: import('./usage').UsageFilter, format: 'csv' | 'json'): Promise<boolean>
   contextSize(cwd: string, id: string): Promise<{ chars: number; share: boolean }>
-  vault(cwd: string, cmd: import('./vault').VaultCommand): Promise<ReturnType<import('./vault').Vault['get']>>
+  vault(
+    cwd: string,
+    cmd: import('./vault').VaultCommand,
+    conversation?: string,
+  ): Promise<ReturnType<import('./vault').Vault['get']>>
   link(cwd: string, id: string, runtime: import('./continuity').Runtime): Promise<string>
   memory(
     cwd: string,

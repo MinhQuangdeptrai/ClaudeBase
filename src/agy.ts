@@ -25,6 +25,7 @@ export type AgyEvent = {
   configuration?: AgyConfiguration
 }
 export type AgyRequest = {
+  contextOptions?: import('./continuity').ContextOptions
   adopt?: string
   link?: string
   id: string

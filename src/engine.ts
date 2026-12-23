@@ -341,6 +341,7 @@ export class Engine {
       announced = false,
       hasText = false
     const usage: Usage = {}
+    let retries = 0
     const recordContext = (used: number, limit: number, rows: import('./shared').ContextRow[]) => {
       if (!Number.isFinite(used) || used < 0 || !Number.isFinite(limit) || limit <= 0) return
       usage.context = used
@@ -494,6 +495,7 @@ export class Engine {
               rememberCatalog(r.cwd, { commands: m.commands })
               break
             case 'api_retry':
+              retries++
               notice(
                 'Claude Code retry ' +
                   m.attempt +
@@ -664,6 +666,22 @@ export class Engine {
           }
           usage.duration = m.duration_ms
           usage.cost = m.total_cost_usd
+          usage.costScope = r.resume ? 'resumed cumulative estimate' : 'query estimate'
+          usage.roundTrips = m.num_turns
+          usage.apiDuration = m.duration_api_ms
+          usage.retries = retries
+          usage.observedAgents = agents.size
+          usage.models = Object.fromEntries(
+            Object.entries(m.modelUsage ?? {}).map(([id, row]) => [
+              redact(id),
+              {
+                input: row.inputTokens,
+                output: row.outputTokens,
+                cacheRead: row.cacheReadInputTokens,
+                cacheWrite: row.cacheCreationInputTokens,
+              },
+            ]),
+          )
           usage.input = m.usage?.input_tokens
           usage.output = m.usage?.output_tokens
           usage.cacheRead = m.usage?.cache_read_input_tokens ?? undefined

@@ -5,7 +5,7 @@ import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
 import type { Chat } from './state'
 import { locatePet } from './Clawd'
-import { usageDetail } from './Processing'
+import { UsageCenter } from './UsageCenter'
 type Switch = [boolean, (next: boolean) => void]
 function Toggle({ value: [on, change], title }: { value: Switch; title: string }) {
   return (
@@ -16,6 +16,7 @@ function Toggle({ value: [on, change], title }: { value: Switch; title: string }
   )
 }
 export function Settings({
+  initialPage,
   prefs,
   model,
   fallbackModels,
@@ -31,6 +32,7 @@ export function Settings({
   terminal,
   permission,
 }: {
+  initialPage?: string
   prefs: Prefs
   fallbackModels: React.ReactNode
   model: string
@@ -46,7 +48,7 @@ export function Settings({
   terminal: () => void
   permission: string
 }) {
-  const [selected, choose] = useState('General')
+  const [selected, choose] = useState(initialPage || 'General')
   const [q, query] = useState('')
   const config = (scope: Parameters<typeof window.base.config>[1], title: string) => (
     <button className="row" onClick={() => window.base.config(prefs.cwd, scope)}>
@@ -174,7 +176,7 @@ export function Settings({
         </button>
       </>,
     ],
-    ['Usage', 'tokens context cache cost', <p>{usageDetail(c?.total)}</p>],
+    ['Usage Center', 'tokens cache cost billing export', <UsageCenter chat={c} />],
     [
       'Advanced',
       'claude code console CLI installation session authentication diagnostics raw',
@@ -203,7 +205,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 2.0 RC1</h3>
+        <h3>ClaudeBase 2.0 RC2</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

@@ -252,6 +252,14 @@ async function localSkills(dir: string) {
   return result
 }
 
+export async function gateway(cwd: string) {
+  try {
+    const { effective } = await resolveSettings({ cwd })
+    return new URL(effective.env?.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_BASE_URL || '').hostname
+  } catch {
+    return ''
+  }
+}
 export async function catalog(
   cwd: string,
   inspect?: (cwd: string) => Promise<ModelInfo[] | undefined>,

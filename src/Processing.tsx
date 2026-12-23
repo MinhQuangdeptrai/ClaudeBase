@@ -58,10 +58,15 @@ export function usageDetail(total?: Usage) {
     (total?.cost != null ? '$' + total.cost.toFixed(5) : 'Unavailable')
   )
 }
-export function Tokens({ total }: { total?: Usage }) {
+export function Tokens({ total, open }: { total?: Usage; open: () => void }) {
   return (
-    <span className="tokens" title={usageDetail(total)} aria-label="Session token usage">
+    <button
+      onClick={open}
+      className="tokens"
+      title={'Usage Center\n' + usageDetail(total)}
+      aria-label="Usage Center"
+    >
       ↓ {fmt(total?.input)} <i /> ↑ {fmt(total?.output)}
-    </span>
+    </button>
   )
 }

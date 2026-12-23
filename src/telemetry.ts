@@ -6,11 +6,15 @@ import { readFile, stat } from 'node:fs/promises'
 export const components = ['app', 'renderer', 'ipc', 'session', 'queue', 'cli', 'browser'] as const
 type Component = (typeof components)[number]
 const events =
-  'start ready quit crash rejection exception error exit request response failure spawn init connected authorized disconnected approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted effort-applied'.split(
+  'start database-ready ready quit crash rejection exception error exit request response failure spawn init connected authorized disconnected approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted effort-applied'.split(
     ' ',
   )
 const methods = [
   'link',
+  'contextPreview',
+  'usage',
+  'usagePrice',
+  'usageExport',
   'contextSize',
   'memory',
   'vault',

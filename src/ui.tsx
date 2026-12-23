@@ -1,3 +1,4 @@
+import { promptText } from './prompt-text'
 import { RuntimeSelector } from './RuntimeSelector'
 import { useMemo, lazy, Suspense } from 'react'
 import type { NativeLaunch } from './api'
@@ -1148,6 +1149,7 @@ function App() {
     files: string[],
     photos: Chat['photos'],
     quote: Chat['quote'],
+    contextOptions?: Chat['contextOptions'],
   ) {
     x.acp = crypto.randomUUID()
     x.claudeNative ??= x.saved
@@ -1159,6 +1161,7 @@ function App() {
         execution: x.acp,
         link: x.id,
         prompt: prompt || 'See attached images.',
+        contextOptions,
         model: x.agyModel,
         effort: x.agyEffort,
         imageIds: photos.map((f) => f.id),
@@ -1186,6 +1189,7 @@ function App() {
         user.end = { status: x.status === 'done' ? 'done' : x.status === 'stopped' ? 'stopped' : 'failed' }
       if (x.status === 'done') photos.forEach((f) => void api.removeImage(x.id, f.id))
       else {
+        x.contextOptions ??= contextOptions
         x.photos = photos
         x.files = files
         x.draft ||= before
@@ -1226,19 +1230,9 @@ function App() {
       return error('Wait for loading to finish and enter a message.')
     if (enabled) allowPanels(x.id)
     const quote = x.quote
-    const prompt = [
-      ...(quote
-        ? [
-            quote.text
-              .split('\n')
-              .map((line) => '> ' + line)
-              .join('\n'),
-            '',
-          ]
-        : []),
-      x.draft.trim(),
-      ...x.files.map((f) => '@' + JSON.stringify(f.replaceAll('\\', '/'))),
-    ].join('\n')
+    const prompt = promptText(x)
+    const contextOptions = x.contextOptions
+    x.contextOptions = undefined
     const before = x.draft,
       files = x.files,
       photos = x.photos
@@ -1273,7 +1267,7 @@ function App() {
     query('')
     setView('')
     paint()
-    if (x.runtime === 'agy') return sendAgy(x, prompt, before, files, photos, quote)
+    if (x.runtime === 'agy') return sendAgy(x, prompt, before, files, photos, quote, contextOptions)
     if (x.agyId && x.entries.some((e) => e.runtime === 'agy')) progress(x, 'Preparing context…')
     try {
       await api.run({
@@ -1281,6 +1275,7 @@ function App() {
         id: x.id,
         resume: x.saved,
         prompt,
+        contextOptions,
         imageIds: photos.map((f) => f.id),
         model: x.model,
         manager: x.manager,
@@ -1292,6 +1287,7 @@ function App() {
       })
     } catch (e) {
       x.transition = undefined
+      x.contextOptions ??= contextOptions
       x.entries.pop()
       x.sent = undefined
       x.photos = photos
@@ -1838,6 +1834,11 @@ function App() {
           </button>
         )}
         {!c.manager && (
+          <button title="Preview next message context" onClick={() => panels.open('Context')}>
+            Context
+          </button>
+        )}
+        {!c.manager && (
           <button
             className="linkStatus"
             title="Memory · Recent updates go to the selected provider on submit. Estimate is for the last transfer."
@@ -2071,7 +2072,10 @@ function App() {
           </aside>
         )}
         {agy.body}
-        <main style={agy.active ? { display: 'none' } : undefined} inert={view === 'Settings' || agy.active}>
+        <main
+          style={agy.active ? { display: 'none' } : undefined}
+          inert={view === 'Settings' || view === 'Usage Center' || agy.active}
+        >
           <header className="bar">
             {!sidebar && (
               <button className="icon" title="Show sidebar" onClick={() => side(true)}>
@@ -2510,6 +2514,7 @@ function App() {
                 panels={panels}
                 cwd={cwd}
                 chat={c}
+                contextChanged={paint}
                 blocked={view === 'Context' || (!!view && !floating) || !!err || drag}
                 refresh={refresh}
                 attach={(name) => {
@@ -2584,10 +2589,12 @@ function App() {
               />
             )}
             {c?.runtime === 'agy' ? (
-              <small>Antigravity · ACP</small>
+              <button title="Usage Center" onClick={() => setView('Usage Center')}>
+                AGY usage
+              </button>
             ) : (
               <>
-                <Tokens total={c?.total} />
+                <Tokens total={c?.total} open={() => setView('Usage Center')} />
                 <button onClick={() => toggle('Claude Code')}>
                   <Globe />
                   {data.gateway || info?.gateway || 'CLI configuration'}
@@ -2596,8 +2603,9 @@ function App() {
             )}
           </footer>
         </main>
-        {view === 'Settings' && (
+        {(view === 'Settings' || view === 'Usage Center') && (
           <Settings
+            initialPage={view === 'Usage Center' ? 'Usage Center' : 'General'}
             prefs={p}
             c={c}
             version={info?.version}

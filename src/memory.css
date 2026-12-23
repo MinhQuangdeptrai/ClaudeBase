@@ -112,3 +112,48 @@
 .vaultOptions pre {
   font-size: 11px;
 }
+
+.usageControls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.usageControls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.usageCenter details {
+  margin: 12px 0;
+}
+.usageCenter dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+.usageCenter dl div {
+  min-width: 0;
+}
+.usageCenter dt {
+  opacity: 0.8;
+  font-size: 12px;
+}
+.usageCenter dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.usageCenter summary,
+.usageCenter button {
+  cursor: pointer;
+}
+.usageCenter input,
+.usageCenter select,
+.usageCenter button {
+  background: var(--panel);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 8px;
+}

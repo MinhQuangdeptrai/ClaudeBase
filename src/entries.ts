@@ -82,11 +82,21 @@ function delta(value: unknown, result: Entry) {
 }
 export function entries(message: {
   tool_use_result?: unknown
+  origin?: unknown
   type: 'user' | 'assistant' | 'system'
   parent_tool_use_id?: unknown
   message: unknown
 }): Entry[] {
   const { type, parent_tool_use_id, message: body } = message
+  // Native task completion notices can appear as user-role messages in the
+  // transcript. The live task events already describe their lifecycle.
+  if (
+    type === 'user' &&
+    record(message.origin) &&
+    message.origin.kind === 'task-notification' &&
+    message.origin.producer === 'session-task'
+  )
+    return []
   const parent = typeof parent_tool_use_id === 'string' ? parent_tool_use_id : undefined
   const role = type === 'system' ? 'notice' : type
   const content = record(body) ? body.content : body

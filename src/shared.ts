@@ -73,6 +73,7 @@ export interface Detection {
 }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface Run {
+  contextOptions?: import('./continuity').ContextOptions
   panels?: boolean
   side?: boolean
   manager?: boolean
@@ -94,6 +95,12 @@ export type ContextRow = {
   kind: 'used' | 'free' | 'buffer' | 'deferred'
 }
 export interface Usage {
+  roundTrips?: number
+  apiDuration?: number
+  models?: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>
+  costScope?: 'query estimate' | 'resumed cumulative estimate'
+  retries?: number
+  observedAgents?: number
   breakdown?: ContextRow[]
   compact?: { trigger: 'manual' | 'auto'; before: number; after?: number; at: number }
   input?: number

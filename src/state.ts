@@ -1,6 +1,7 @@
 import type { Photo } from './attachments'
 import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
+  contextOptions?: import('./continuity').ContextOptions
   runtime?: 'agy' | 'claude'
   agyId?: string
   agyModel?: string

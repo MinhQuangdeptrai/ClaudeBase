@@ -1,3 +1,4 @@
+import { ContextInspector } from './ContextInspector'
 import { MemoryPanel } from './MemoryPanel'
 import { NotebookText } from 'lucide-react'
 import { AgentPanel } from './AgentPanel'
@@ -35,6 +36,7 @@ const icons = {
   Review: GitCompare,
   'Side Chat': MessageSquare,
   Memory: NotebookText,
+  Context: NotebookText,
   'Sub-agents': Workflow,
 }
 type Kind = keyof typeof icons
@@ -343,6 +345,7 @@ export function Panel({
   access,
   toggleAccess,
   chat,
+  contextChanged,
   panels: p,
   cwd,
   blocked,
@@ -355,6 +358,7 @@ export function Panel({
   access: boolean
   toggleAccess?: () => void
   chat?: import('./state').Chat
+  contextChanged: () => void
   panels: Panels
   cwd: string
   blocked: boolean
@@ -503,6 +507,13 @@ export function Panel({
                   cwd={t.cwd}
                   attach={attach}
                 />
+              ) : t.kind === 'Context' ? (
+                visible &&
+                (chat && !chat.manager ? (
+                  <ContextInspector key={chat.id} chat={chat} changed={contextChanged} />
+                ) : (
+                  <small>Open a main conversation.</small>
+                ))
               ) : t.kind === 'Memory' ? (
                 visible &&
                 (chat && !chat.manager ? (

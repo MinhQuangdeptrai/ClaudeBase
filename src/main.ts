@@ -1,4 +1,6 @@
-import { Continuity } from './continuity'
+import { Continuity, type ContextOptions } from './continuity'
+import { beforeOpen, restore } from './storage'
+import { exportUsage, type UsageFilter } from './usage'
 import { safe } from './redact'
 import { Vault } from './vault'
 let vault: Vault
@@ -23,7 +25,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 import { Engine, detect, inspectModels } from './engine'
 import { Images } from './images'
-import { catalog } from './catalog'
+import { catalog, gateway } from './catalog'
 import { watchProject, fileIds, projectPaths, describe, listFiles, previewFile } from './files'
 import { TerminalService } from './terminal'
 import { PreviewBrowser, validate } from './browser'
@@ -155,6 +157,29 @@ function save() {
 }
 function check(ok: unknown, message = 'Invalid request'): asserts ok {
   if (!ok) throw Error(message)
+}
+function contextOptions(options?: ContextOptions) {
+  if (options === undefined) return
+  check(options && typeof options === 'object')
+  check(options.skipMemory === undefined || typeof options.skipMemory === 'boolean')
+  check(
+    options.omit === undefined ||
+      (Array.isArray(options.omit) && options.omit.length <= 32 && options.omit.every(validId)),
+  )
+  check(
+    options.budget === undefined ||
+      (Number.isInteger(options.budget) && options.budget >= 1000 && options.budget <= 48000),
+  )
+  return options
+}
+function usageFilter(filter: UsageFilter) {
+  check(Number.isFinite(filter.from) && Number.isFinite(filter.to) && filter.from < filter.to)
+  check(filter.before === undefined || Number.isSafeInteger(filter.before))
+  if (filter.scope) {
+    root(filter.scope.cwd)
+    uuid(filter.scope.id)
+  }
+  return filter
 }
 function root(path: string) {
   check(prefs.roots.includes(path), 'Open this project first.')
@@ -358,6 +383,37 @@ async function importExisting(cwd: string, id: string) {
   book.importNative(cwd, id, page, item.customTitle || item.summary || item.firstPrompt || 'Session')
 }
 const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser' | 'onAgy'> = {
+  async usage(filter) {
+    return book.ledger.read(usageFilter(filter))
+  },
+  async usagePrice(price) {
+    book.ledger.price(price)
+  },
+  async usageExport(filter, format) {
+    check(format === 'csv' || format === 'json')
+    const data = exportUsage(book.ledger.read(usageFilter(filter), true).rows, format)
+    const selected = await dialog.showSaveDialog(win, {
+      defaultPath: 'ClaudeBase-usage.' + format,
+      filters: [{ name: format.toUpperCase(), extensions: [format] }],
+    })
+    if (selected.canceled || !selected.filePath) return false
+    await import('node:fs/promises').then((fs) => fs.writeFile(selected.filePath!, data, 'utf8'))
+    return true
+  },
+  async contextPreview(cwd, id, draft) {
+    root(cwd)
+    uuid(id)
+    text(draft.prompt, 200000)
+    check(draft.runtime === 'claude' || draft.runtime === 'agy')
+    check(Array.isArray(draft.images) && draft.images.length <= 16)
+    draft.images.forEach((name) => text(name, 1000))
+    contextOptions(draft.options)
+    const link = book.find(cwd, id)
+    if (!link?.time && !busy.has(cwd) && !terminals.has(cwd)) await importExisting(cwd, id)
+    const git = await review.overview(cwd).catch(() => undefined)
+    const saved = book.find(cwd, id)
+    return book.preview(cwd, id, draft, git, draft.runtime === 'agy' ? !!saved?.acp : !!saved?.claude)
+  },
   async contextSize(cwd, id) {
     const link = book.find(root(cwd), uuid(id))
     const latest =
@@ -374,7 +430,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     if (command.action === 'delete') vault.removeDeleted()
     return snapshot
   },
-  async vault(cwd, cmd) {
+  async vault(cwd, cmd, conversation) {
     root(cwd)
     if (cmd.action === 'choose') {
       const res = await dialog.showOpenDialog(win, {
@@ -386,6 +442,12 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     else if (cmd.action === 'sync') vault.sync(cwd)
     else if (cmd.action === 'set') vault.set(cwd, cmd.scopes, cmd.auto)
     else if (cmd.action === 'disable') book.db.prepare('delete from vault where cwd=?').run(cwd)
+    else if (cmd.action === 'resolve') {
+      const link = book.find(cwd, uuid(conversation!))
+      check(link, 'Conversation missing.')
+      vault.resolve(cwd, link.uid, cmd)
+    }
+    vault.watchChanges(cwd)
     return vault.get(cwd)
   },
   async link(cwd, id, runtime) {
@@ -437,6 +499,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
             'imageIds',
             'link',
             'adopt',
+            'contextOptions',
           ].includes(key),
         ),
       'Invalid AGY request.',
@@ -444,6 +507,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     const { id, execution, cwd, prompt, imageIds } = request
     uuid(id)
     uuid(execution)
+    contextOptions(request.contextOptions)
     root(cwd)
     agyFree(cwd)
     check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'AGY session busy.')
@@ -496,10 +560,25 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           row.state = 'stopped'
           return row
         }
-        request.prompt = book.start(cwd, link.id, 'agy', prompt, request.model || '', {}, blocks.length, git)
+        request.prompt = book.start(
+          cwd,
+          link.id,
+          'agy',
+          prompt,
+          request.model || '',
+          {},
+          blocks.length,
+          git,
+          false,
+          request.contextOptions,
+          { provider: 'agy' },
+          !!row.native,
+        )
         prefs.selected[cwd] = link.id
         save()
       }
+      if (!link && prompt) book.observe(cwd, id, 'agy', request.model || '', 'agy')
+      const started = performance.now()
       await turn.run(
         path,
         request,
@@ -516,7 +595,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
             else if (e.type === 'tool')
               legacy.push({ kind: 'tool', tool: 'AGY', toolId: e.key, text: e.text })
           }
-          if (link && prompt) book.agy(link.id, e)
+          if (prompt) book.agy(link?.id || id, e)
           if (!win.isDestroyed()) win.webContents.send('agy', e)
         },
         blocks,
@@ -530,12 +609,15 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         book.adopt(cwd, request.adopt, row, legacy)
         row.link = request.adopt
       }
-      if (link && prompt) book.finish(link.id, turn.cancelled ? 'stopped' : 'done')
+      if (prompt)
+        book.finish(link?.id || id, turn.cancelled ? 'stopped' : 'done', {
+          duration: Math.round(performance.now() - started),
+        })
       trace('session', turn.cancelled ? 'stopped' : prompt ? 'done' : 'loaded', fields)
       return row
     } catch (e) {
       row.state = turn.cancelled ? 'stopped' : 'failed'
-      if (link && prompt) book.finish(link.id, row.state, undefined, safe(String(e)))
+      if (prompt) book.finish(link?.id || id, row.state, undefined, safe(String(e)))
       trace('session', row.state, fields)
       if (turn.cancelled) return row
       throw e
@@ -982,6 +1064,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     )
     check(!updating, 'CLI update in progress.')
     model(r.model)
+    contextOptions(r.contextOptions)
     if (mode === 'bypassPermissions')
       check(
         !r.manager && !r.side && !r.background && prefs.cwd === cwd,
@@ -1028,6 +1111,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       const blocks = r.imageIds?.length ? images?.take(id, r.imageIds) : undefined
       check(!r.imageIds?.length || blocks?.length, 'Cannot load attachments.')
       let outgoing = prompt
+      if (independent) book.observe(cwd, id, 'claude', r.model, (await gateway(cwd)) || 'claude-native')
       if (!independent) {
         if (native && !link?.time) await importExisting(cwd, id)
         const git = link?.acp ? await review.overview(cwd).catch(() => undefined) : undefined
@@ -1045,6 +1129,9 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           blocks?.length || 0,
           git,
           !!r.background || prompt.startsWith('/'),
+          r.contextOptions,
+          { provider: (await gateway(cwd)) || 'claude-native' },
+          !!native,
         )
         review.track(cwd, id)
       }
@@ -1115,15 +1202,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  book = new Continuity(join(app.getPath('userData'), 'workspace.sqlite'))
-  vault = new Vault(book.db)
-  setInterval(() => {
-    try {
-      vault.automatic()
-    } catch (error) {
-      trace('app', 'exception', { error })
-    }
-  }, 60000).unref()
   const dir = join(app.getPath('userData'), 'diagnostics')
   const log = startLog(dir)
   trace('app', 'start')
@@ -1144,7 +1222,57 @@ else {
     if (win?.isMinimized()) win.restore()
     win?.focus()
   })
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    const database = join(app.getPath('userData'), 'workspace.sqlite')
+    try {
+      const started = performance.now()
+      await beforeOpen(database)
+      book = new Continuity(database)
+      vault = new Vault(book.db)
+      trace('app', 'database-ready', { durationMs: Math.round(performance.now() - started) })
+    } catch (error) {
+      trace('app', 'exception', { error })
+      const selected = await dialog.showMessageBox({
+        type: 'error',
+        title: 'ClaudeBase · Workspace recovery',
+        message: 'ClaudeBase could not verify or migrate the workspace database.',
+        detail:
+          'Your data is still on disk. Choose a verified backup to restore it, or quit and copy the profile before recovery.',
+        buttons: ['Quit', 'Restore backup…'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (selected.response === 1) {
+        const backup = await dialog.showOpenDialog({
+          title: 'Choose a ClaudeBase SQLite backup',
+          defaultPath: join(app.getPath('userData'), 'backups'),
+          properties: ['openFile'],
+          filters: [{ name: 'SQLite', extensions: ['sqlite'] }],
+        })
+        if (!backup.canceled && backup.filePaths.length) {
+          try {
+            await restore(backup.filePaths[0], database)
+            app.relaunch()
+          } catch {
+            dialog.showErrorBox(
+              'ClaudeBase · Restore failed',
+              'Choose an intact ClaudeBase database from a compatible version. Your current files were preserved.',
+            )
+          }
+        }
+      }
+      app.quit()
+      return
+    }
+    setInterval(() => {
+      try {
+        vault.automatic()
+        vault.watchAll()
+      } catch (error) {
+        trace('app', 'exception', { error })
+      }
+    }, 60000).unref()
+
     app.setAppUserModelId('ClaudeBase.Desktop')
     Menu.setApplicationMenu(null)
     try {
@@ -1283,6 +1411,7 @@ else {
     e.preventDefault()
     quitting = true
     disconnect?.()
+    vault?.closeWatchers()
     trace('app', 'quit')
     ptys.shutdown()
     for (const { turn } of agyTurns.values()) turn.cancel()

@@ -8,8 +8,8 @@ export function MemoryPanel({ chat }: { chat: Chat }) {
   const [vault, configure] = useState<Awaited<ReturnType<typeof api.vault>>>()
   async function sync(cmd: import('./vault').VaultCommand) {
     try {
-      configure(await api.vault(chat.cwd, cmd))
-      if (cmd.action === 'sync') await send()
+      configure(await api.vault(chat.cwd, cmd, chat.id))
+      if (cmd.action === 'sync' || cmd.action === 'resolve') await send()
     } catch (e) {
       warn(String(e))
     }
@@ -170,7 +170,7 @@ export function MemoryPanel({ chat }: { chat: Chat }) {
                         })
                       }
                     />{' '}
-                    Sync every minute
+                    Watch for local edits and sync automatically
                   </label>
                   <button onClick={() => sync({ action: 'sync' })}>Sync now</button>
                   <button onClick={() => sync({ action: 'disable' })}>Disconnect</button>
@@ -227,6 +227,26 @@ export function MemoryPanel({ chat }: { chat: Chat }) {
                 {n.scope} · {n.origin} · {n.source.slice(0, 8)} · v{n.revision}
               </small>
               <pre>{n.body}</pre>
+              {vault?.report.includes(n.id.slice(0, 8) + ' · Conflict') && (
+                <details>
+                  <summary>Resolve Markdown conflict</summary>
+                  <small>Keep ClaudeBase saves the Markdown revision as a separate conflict file.</small>
+                  <button
+                    onClick={() =>
+                      sync({ action: 'resolve', id: n.id, revision: n.revision, choice: 'local' })
+                    }
+                  >
+                    Keep ClaudeBase
+                  </button>
+                  <button
+                    onClick={() =>
+                      sync({ action: 'resolve', id: n.id, revision: n.revision, choice: 'markdown' })
+                    }
+                  >
+                    Use Markdown
+                  </button>
+                </details>
+              )}
               <button aria-pressed={!!n.pinned} onClick={() => save(n, !n.pinned)}>
                 {n.pinned ? 'Unpin' : 'Pin'}
               </button>
