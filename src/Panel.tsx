@@ -347,18 +347,27 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
       .catch(() => warn('DeskDive integrity check failed. Re-extract the portable app.'))
   }, [])
   const update = () => {
-    void window.base.desktopStatus().then(set)
+    void window.base
+      .desktopStatus()
+      .then(set)
+      .catch(() => {
+        set(null)
+        warn('Cannot verify DeskDive ownership. Check the local session before continuing.')
+      })
   }
   const [warning, warn] = useState('')
   const server = chat?.info?.mcp.find((s) => /^deskdive · /i.test(s))
   const match = (tool?: string) => /^mcp__deskdive__/i.test(tool || '')
-  const calls = chat?.entries.filter((e) => e.kind === 'tool' && match(e.tool)) || []
+  const entries = chat?.entries || []
+  const current = entries.slice(entries.findLastIndex((e) => e.kind === 'user') + 1)
+  const calls = current.filter((e) => e.kind === 'tool' && match(e.tool))
   const approval = chat?.approvals.some((a) => match(a.tool))
   const last = calls.at(-1)
   const result = last && chat?.entries.find((e) => e.kind === 'result' && e.toolId === last.toolId)
   const running = chat?.status === 'running' || chat?.status === 'stopping'
   const mine = !!owner && reserved === chat?.id
-  const verified = deskRegistered(server?.split(' · ')[1], chat?.info?.desktopTools)
+  const verified =
+    chat?.info?.permission === 'default' && deskRegistered(server?.split(' · ')[1], chat?.info?.desktopTools)
   const phase = desktopPhase(
     mine,
     running,
@@ -430,7 +439,7 @@ function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => v
         <div key={i}>
           {e.tool?.split('__').at(-1)} ·{' '}
           {chat?.entries.some((r) => r.kind === 'result' && r.failed && r.toolId === e.toolId)
-            ? 'failed'
+            ? deskError(current.find((r) => r.kind === 'result' && r.toolId === e.toolId)?.text || '')
             : chat?.entries.some((r) => r.kind === 'result' && r.toolId === e.toolId)
               ? 'returned'
               : 'requested'}

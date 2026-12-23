@@ -1,4 +1,5 @@
 import { Doctor, Performance, Updates } from './Diagnostics'
+import { AgySettings } from './AgyView'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
@@ -55,6 +56,7 @@ export function Settings({
     </button>
   )
   const pages = [
+    ['AGY', 'runtime antigravity model path', <AgySettings />],
     [
       'General',
       'browser links external default',
@@ -208,7 +210,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.7 RC2</h3>
+        <h3>ClaudeBase 1.8 RC1</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

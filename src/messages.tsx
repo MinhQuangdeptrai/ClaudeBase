@@ -49,7 +49,7 @@ function Code({ children, source }: { children?: ReactNode; source?: string }) {
 }
 const decorate = (children: ReactNode) =>
   Children.map(children, (x) => (typeof x === 'string' ? linked(x) : x))
-const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }) {
+export const Prose = memo(function Prose({ value, cwd }: { value: string; cwd: string }) {
   const start = performance.now()
   useLayoutEffect(() => {
     measurements.format = +(performance.now() - start).toFixed(2)

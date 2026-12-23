@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { API } from './api'
 const methods: (keyof API)[] = [
+  'agyInfo',
+  'agyRun',
+  'agyStop',
+  'agyApprove',
   'telemetry',
   'prefs',
   'pet',
@@ -45,12 +49,18 @@ const methods: (keyof API)[] = [
   'maintenance',
   'desktop',
   'desktopStatus',
+  'desktopCheck',
   'stamp',
   'run',
   'approve',
   'stop',
 ]
 contextBridge.exposeInMainWorld('base', {
+  onAgy(cb: Parameters<API['onAgy']>[0]) {
+    const listener = (_: unknown, e: any) => cb(e)
+    ipcRenderer.on('agy', listener)
+    return () => ipcRenderer.off('agy', listener)
+  },
   onVisible(cb: Parameters<API['onVisible']>[0]) {
     const listener = (_: unknown, visible: boolean) => cb(visible)
     ipcRenderer.on('visibility', listener)

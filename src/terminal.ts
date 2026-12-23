@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { release } from 'node:os'
 import { join, isAbsolute, basename } from 'node:path'
 import type { IPty } from 'node-pty'
+import { agyEnv, claudeEnv } from './agy'
 
 export type TerminalEvent = { id: string; data?: string; exit?: number }
 type Launch = {
@@ -77,7 +78,11 @@ function host() {
           packaged ? join(native, 'node-pty') : 'node-pty',
         )
         const env = {
-          ...process.env,
+          ...(cliPath
+            ? basename(cliPath).toLowerCase() === 'agy.exe'
+              ? agyEnv()
+              : claudeEnv()
+            : process.env),
           TERM: 'xterm-256color',
           TERM_PROGRAM: 'ClaudeBase',
           COLORTERM: 'truecolor',
@@ -141,7 +146,7 @@ export class TerminalService {
     if (
       cliPath !== undefined &&
       (!isAbsolute(cliPath) ||
-        basename(cliPath).toLowerCase() !== 'claude.exe' ||
+        !['claude.exe', 'agy.exe'].includes(basename(cliPath).toLowerCase()) ||
         !statSync(cliPath).isFile())
     )
       throw Error('Claude Code is unavailable.')

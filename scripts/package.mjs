@@ -8,7 +8,7 @@ import { verifyDeskDive } from '../src/deskdive.ts'
 import { NtExecutable, NtExecutableResource } from 'pe-library'
 import { Data, Resource } from 'resedit'
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64.')
-const root = 'release/ClaudeBase-1.7-rc2',
+const root = 'release/ClaudeBase-1.8-rc1',
   resources = root + '/resources',
   stage = 'release/stage'
 const read = (p) => readFileSync(p, 'utf8')
@@ -57,8 +57,8 @@ for (const group of Resource.IconGroupEntry.fromEntries(res.entries))
     icons.icons.map((i) => i.data),
   )
 for (const v of Resource.VersionInfo.fromEntries(res.entries)) {
-  v.setFileVersion(1, 7, 0, 2, 1033)
-  v.setProductVersion(1, 7, 0, 2, 1033)
+  v.setFileVersion(1, 8, 0, 1, 1033)
+  v.setProductVersion(1, 8, 0, 1, 1033)
   v.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -91,7 +91,7 @@ writeFileSync(
 )
 await createPackage(stage, resources + '/app.asar')
 cpSync('LICENSE', root + '/ClaudeBase-LICENSE.txt')
-cpSync('docs/RELEASE-1.7.md', root + '/README.md')
+cpSync('docs/RELEASE-1.8.md', root + '/README.md')
 cpSync('docs', root + '/docs', { recursive: true })
 let notices =
   'ClaudeBase includes Electron (see LICENSE and LICENSES.chromium.html), the Anthropic Agent SDK client, and bundled UI libraries. Claude Code is installed separately. Development dependencies are also listed below.\n'
@@ -108,11 +108,11 @@ if (!process.env.NO_ZIP)
     [
       '-a',
       '-cf',
-      resolve('release/ClaudeBase-1.7-rc2-win32-x64.zip'),
+      resolve('release/ClaudeBase-1.8-rc1-win32-x64.zip'),
       '--exclude=claude-pet',
       '-C',
       'release',
-      'ClaudeBase-1.7-rc2',
+      'ClaudeBase-1.8-rc1',
     ],
     { stdio: 'inherit' },
   )

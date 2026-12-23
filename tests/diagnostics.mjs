@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { _electron as electron } from 'playwright-core'
 import { join, resolve } from 'node:path'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, rm, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -12,6 +12,8 @@ const root = await mkdtemp(join(tmpdir(), 'cb16-')),
   cwd = join(root, 'workspace')
 const interrupted = randomUUID(),
   id = randomUUID()
+const agyPath = join(root, 'agy.exe')
+const agyId = randomUUID()
 for (const d of [user, cwd]) await mkdir(d)
 await writeFile(
   join(user, 'preferences.json'),
@@ -20,6 +22,8 @@ await writeFile(
     cwd,
     selected: {},
     interrupted: { [cwd]: interrupted },
+    agyPath,
+    agy: [{ id: agyId, native: randomUUID(), cwd, state: 'running' }],
     theme: 'deep',
     model: '',
   }),
@@ -192,6 +196,43 @@ try {
     assert.equal((await get('get_logs', { sessionId: cancelledId, component: 'cli' })).total, 0)
     assert.equal(marker, interrupted, 'Lost prior recovery marker on pre-launch cancellation')
     console.log('PASS pre-launch cancel, stopped event, no subprocess, prior recovery marker retained')
+  }
+  if (process.argv.includes('--runtime18')) {
+    const execution = randomUUID()
+    const load = { cwd, id: agyId, execution }
+    assert.equal((await w.evaluate(() => window.base.prefs())).agy[0].state, 'interrupted')
+    await assert.rejects(
+      w.evaluate((x) => window.base.agyRun({ ...x, mode: 'bypassPermissions' }), load),
+      /Invalid AGY request/,
+    )
+    await assert.rejects(
+      w.evaluate((x) => window.base.agyStop(x.id, x.execution), load),
+      /Expired AGY/,
+    )
+    await assert.rejects(
+      w.evaluate((x) => window.base.agyApprove(x.id, x.execution, x.execution, true), load),
+      /Expired AGY/,
+    )
+    await assert.rejects(
+      w.evaluate((x) => window.base.agyRun(x), load),
+      /AGY unavailable/,
+    )
+    // Local fault injection. This Windows utility exits without speaking ACP. No model prompt.
+    await copyFile(join(process.env.SystemRoot, 'System32', 'where.exe'), agyPath)
+    await assert.rejects(
+      w.evaluate((x) => window.base.agyRun(x), load),
+      /exited before completion|connection lost/,
+    )
+    const failed = await get('get_errors', { taskId: execution, provider: 'agy' })
+    assert(failed.items.some((e) => e.component === 'cli' && e.exitCode !== 0))
+    assert.equal((await get('get_logs', { taskId: execution, provider: 'claude-code' })).total, 0)
+    assert.equal((await get('health')).state.agyActive.length, 0)
+    assert.equal((await get('health')).state.cli, 0)
+    assert.equal((await w.evaluate(() => window.base.prefs())).interrupted[cwd], interrupted)
+    await w.getByLabel('Prompt', { exact: true }).waitFor()
+    console.log(
+      'PASS interrupted AGY, invalid IPC, expired approvals, missing exe, early exit, scoped errors, released lock',
+    )
   }
   await app.evaluate(({ app }) => app.exit(17)).catch(() => {})
 

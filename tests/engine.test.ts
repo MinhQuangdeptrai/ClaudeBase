@@ -47,6 +47,65 @@ function fixture(
   return { events, engine, end }
 }
 
+test('DeskDive registration, permissions and tool errors stop a failed turn without retries', async () => {
+  for (const reason of ['missing', 'permission', 'denied']) {
+    const r = { ...request(), desktop: 'fixture' }
+    let repeated = false
+    const { events, engine, end } = fixture(async function* ({ options }) {
+      assert.equal(options.strictMcpConfig, true)
+      assert.deepEqual(options.mcpServers, { deskdive: { command: 'fixture', args: ['mcp'] } })
+      assert.equal(options.permissionMode, 'default')
+      yield {
+        type: 'system',
+        subtype: 'init',
+        model: 'fixture',
+        session_id: r.id,
+        permissionMode: reason === 'permission' ? 'bypassPermissions' : 'default',
+        tools:
+          reason === 'missing'
+            ? []
+            : ['session_status', 'session_stop', 'desktop_observe', 'desktop_act'].map(
+                (n) => 'mcp__deskdive__' + n,
+              ),
+        mcp_servers: [{ name: 'deskdive', status: 'connected' }],
+      }
+      yield {
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 'obs', name: 'mcp__deskdive__desktop_observe', input: {} }],
+        },
+      }
+      yield {
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'obs',
+              is_error: true,
+              content: 'No such tool due to permissions deny rule',
+            },
+          ],
+        },
+      }
+      repeated = true
+    })
+    await engine.run(r)
+    await end
+    const result = events.at(-1)
+    assert(result?.type === 'end' && result.status === 'failed')
+    assert.match(
+      result.error || '',
+      reason === 'missing' ? /tools missing/ : reason === 'permission' ? /Default/ : /Authorize/,
+    )
+    assert.equal(repeated, false)
+    assert.equal(
+      events.some((e) => e.type === 'entry' && e.entry.kind === 'tool'),
+      reason === 'denied',
+    )
+  }
+})
+
 test('native session and model passed once, no automatic grants or prompt suggestions', async () => {
   const r = request()
   r.model = 'vendor/name'

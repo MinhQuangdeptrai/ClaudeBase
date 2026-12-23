@@ -2,6 +2,7 @@ import type { Run, RunEvent, History, Session, Git, Detection } from './shared'
 import type { FilePage, FilePreview } from './files'
 import type { Catalog } from './catalog'
 import type { TerminalEvent } from './terminal'
+import type { AgyRequest, AgyEvent, AgyRow, agyInfo } from './agy'
 export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'go' | 'close' | 'dismiss'
 export interface BrowserState {
   url: string
@@ -21,6 +22,8 @@ export interface Bounds {
 }
 export type Theme = 'deep' | 'dark' | 'light' | 'system'
 export interface Prefs {
+  agy?: AgyRow[]
+  agyPath?: string
   roots: string[]
   cwd: string
   selected: Record<string, string>
@@ -28,7 +31,8 @@ export interface Prefs {
   model: string
   interrupted: Record<string, string>
 }
-export type NativeLaunch = Pick<Run, 'id' | 'resume' | 'model' | 'effort' | 'mode' | 'ultracode'>
+export type NativeLaunch =
+  Pick<Run, 'id' | 'resume' | 'model' | 'effort' | 'mode' | 'ultracode'> | { runtime: 'agy'; id: string }
 export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').installation>> & {
   latest?: string
   available: boolean
@@ -36,11 +40,17 @@ export type Maintenance = Awaited<ReturnType<typeof import('./maintenance').inst
   result: string
 }
 export interface API {
+  agyInfo(action: 'check' | 'models' | 'choose' | 'reset'): ReturnType<typeof agyInfo>
+  agyRun(r: AgyRequest): Promise<AgyRow>
+  agyStop(id: string, execution: string): Promise<void>
+  agyApprove(id: string, execution: string, key: string, allow: boolean): Promise<void>
+  onAgy(cb: (e: AgyEvent) => void): () => void
   telemetry(action: 'queued' | 'dropped' | 'dispatched' | 'error' | 'rejection', id?: string): Promise<void>
   ping(): Promise<void>
   doctor(cwd: string): ReturnType<typeof import('./maintenance').doctor>
   maintenance(action: 'info' | 'check' | 'update' | 'notes'): Promise<Maintenance>
   desktopStatus(): Promise<{ id: string; cwd: string; running: boolean } | null>
+  desktopCheck(): Promise<boolean>
   desktop(cwd: string, id: string, enable: boolean): Promise<boolean>
   stamp(cwd: string, id: string): Promise<number>
   catalog(cwd: string, effort?: boolean): Promise<Catalog>

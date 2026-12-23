@@ -1,4 +1,5 @@
 import { startLog, trace } from './telemetry'
+import { AgyTurn, agyInfo, locateAgy, validId, type AgyRow } from './agy'
 import { serveDiagnostics } from './diagnostic-pipe'
 import { verifyDeskDive } from './deskdive'
 import { freemem } from 'node:os'
@@ -87,9 +88,21 @@ let availableVersion = ''
 let desk: { id: string; cwd: string; exe: string } | undefined
 const nativeOwners = new Map<string, string>()
 const nativeIds = new Map<string, string>()
+const agyTerminals = new Map<string, string>()
 let probing = 0
 const ptys = new TerminalService((e) => {
   if (e.exit !== undefined) {
+    const agyId = agyTerminals.get(e.id)
+    if (agyId) {
+      trace('cli', e.exit === 0 ? 'exit' : 'failure', {
+        runtime: 'agy',
+        sessionId: agyId,
+        taskId: e.id,
+        correlationId: e.id,
+        exitCode: e.exit,
+      })
+      agyTerminals.delete(e.id)
+    }
     const path = nativeOwners.get(e.id)
     const sessionId = nativeIds.get(e.id)
     if (sessionId)
@@ -212,7 +225,10 @@ function event(e: RunEvent) {
     modeChanged = true
   }
   if (e.type === 'end') {
-    if (desk?.id === e.id) desk = undefined
+    if (desk?.id === e.id) {
+      trace('cli', 'disconnected', { method: 'desktop', sessionId: e.id, taskId })
+      desk = undefined
+    }
     if (!readers.delete(e.id)) void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
     if (modeChanged)
       try {
@@ -306,7 +322,111 @@ function theme() {
   })
 }
 let disposeFiles: (() => void) | undefined
-const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser'> = {
+const agyTurns = new Map<string, { execution: string; turn: AgyTurn }>()
+function agyOwner(id: string, execution: string) {
+  const entry = agyTurns.get(uuid(id))
+  check(entry && entry.execution === uuid(execution), 'Expired AGY execution.')
+  return entry.turn
+}
+function agyFree(cwd: string) {
+  check(
+    !quitting && !updating && !desk && !busy.has(cwd) && !terminals.has(cwd),
+    'Workspace busy. Finish the active turn or use another project.',
+  )
+}
+const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBrowser' | 'onAgy'> = {
+  async agyInfo(action) {
+    check(['choose', 'reset', 'check', 'models'].includes(action))
+    let path = prefs.agyPath || ''
+    if (action === 'choose') {
+      const choice = await dialog.showOpenDialog(win, {
+        title: 'Choose trusted agy.exe',
+        properties: ['openFile'],
+        filters: [{ name: 'AGY', extensions: ['exe'] }],
+      })
+      if (!choice.canceled) path = choice.filePaths[0]
+    }
+    if (action === 'reset') path = ''
+    const result = await agyInfo(path, action === 'models')
+    if (action === 'choose' || action === 'reset') {
+      prefs.agyPath = path
+      save()
+    }
+    return result
+  },
+  async agyStop(id, execution) {
+    agyOwner(id, execution).cancel()
+  },
+  async agyApprove(id, execution, key, allow) {
+    check(typeof allow === 'boolean')
+    agyOwner(id, execution).approve(uuid(key), allow)
+  },
+  async agyRun(request) {
+    check(
+      request &&
+        Object.keys(request).every((key) =>
+          ['id', 'execution', 'cwd', 'prompt', 'model', 'imageIds'].includes(key),
+        ),
+      'Invalid AGY request.',
+    )
+    const { id, execution, cwd, prompt, imageIds } = request
+    uuid(id)
+    uuid(execution)
+    root(cwd)
+    agyFree(cwd)
+    check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'AGY session busy.')
+    if (prompt !== undefined) check(text(prompt, 200000).trim())
+    if (request.model !== undefined) model(request.model)
+    if (imageIds !== undefined)
+      check(prompt && Array.isArray(imageIds) && imageIds.length <= 5 && imageIds.every(validId))
+    const path = locateAgy(prefs.agyPath)
+    const rows = (prefs.agy ??= [])
+    let row = rows.find((x) => x.id === id)
+    check(!row || row.cwd === cwd, 'Wrong AGY workspace.')
+    if (!row) {
+      check(prompt, 'AGY session missing.')
+      row = { id, cwd, state: 'running' }
+      rows.unshift(row)
+    }
+    check(prompt || validId(row.native), 'No saved AGY conversation.')
+    const previous = row.state
+    const turn = new AgyTurn()
+    const fields = { runtime: 'agy', sessionId: id, taskId: execution, correlationId: execution }
+    busy.set(cwd, 'agy:' + id)
+    agyTurns.set(id, { turn, execution })
+    trace('session', 'start', fields)
+    try {
+      if (prompt) {
+        row.state = 'running'
+        save()
+      }
+      const blocks = imageIds?.length ? images?.take(id, imageIds) : []
+      check(blocks, 'Cannot read AGY images.')
+      await turn.run(
+        path,
+        request,
+        row,
+        save,
+        (e) => {
+          if (!win.isDestroyed()) win.webContents.send('agy', e)
+        },
+        blocks,
+      )
+      row.state = turn.cancelled ? 'stopped' : prompt ? 'done' : previous
+      trace('session', turn.cancelled ? 'stopped' : prompt ? 'done' : 'loaded', fields)
+      return row
+    } catch (e) {
+      row.state = turn.cancelled ? 'stopped' : 'failed'
+      trace('session', row.state, fields)
+      if (turn.cancelled) return row
+      throw e
+    } finally {
+      busy.delete(cwd)
+      agyTurns.delete(id)
+      if (!row.native) rows.splice(rows.indexOf(row), 1)
+      save()
+    }
+  },
   catalog: (cwd, effort) =>
     catalog(
       cwd ? root(cwd) : '',
@@ -367,6 +487,18 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(!quitting && !updating)
     if (native) {
       const id = uuid(native.id)
+      if ('runtime' in native) {
+        check(native.runtime === 'agy')
+        agyFree(cwd)
+        const row = prefs.agy?.find((r) => r.id === id && r.cwd === cwd)
+        check(row && validId(row.native), 'No AGY conversation to resume.')
+        const key = ptys.start(cwd, cols, rows, locateAgy(prefs.agyPath), ['--conversation', row.native])
+        terminals.add(cwd)
+        nativeOwners.set(key, cwd)
+        agyTerminals.set(key, id)
+        trace('cli', 'spawn', { runtime: 'agy', taskId: key, sessionId: id, correlationId: key })
+        return key
+      }
       check(!starting.has(id) && !desk, 'Session starting or desktop control reserved.')
       starting.add(id)
       let reserved = false
@@ -527,6 +659,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       'Close the active turn or console first.',
     )
     prefs.roots = prefs.roots.filter((x) => x !== path)
+    prefs.agy = prefs.agy?.filter((x) => x.cwd !== path)
     delete prefs.selected[path]
     delete prefs.interrupted[path]
     if (prefs.cwd === path) prefs.cwd = prefs.roots[0] || ''
@@ -662,12 +795,18 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   async stamp(cwd, id) {
     return (await session(root(cwd), uuid(id)))?.lastModified || 0
   },
+  async desktopCheck() {
+    if (!app.isPackaged) return false
+    await verifyDeskDive(join(process.resourcesPath, 'deskdive', 'deskdive.exe'))
+    return true
+  },
   async desktopStatus() {
     return desk ? { id: desk.id, cwd: desk.cwd, running: busy.get(desk.cwd) === desk.id } : null
   },
   async desktop(cwd, id, enable) {
     root(cwd)
     uuid(id)
+    check(typeof enable === 'boolean')
     if (!enable) {
       if (desk?.id === id && desk.cwd === cwd) {
         check(!busy.has(cwd), 'Stop the active turn first.')
@@ -707,6 +846,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     if (answer.response !== 1) return false
     check(free() && !(await liveSessions(home)).length && free(), 'Another session is active.')
     desk = { id, cwd, exe }
+    trace('cli', 'authorized', { method: 'desktop', sessionId: id })
     return true
   },
   async maintenance(action) {
@@ -841,6 +981,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         r.panels === true && !independent && !r.background && !desk && mode !== 'plan'
           ? panelControl(cwd, id, mode === 'bypassPermissions')
           : undefined,
+        tasks.get(id),
       )
     } catch (err) {
       if (reserved) {
@@ -885,6 +1026,14 @@ else {
   const dir = join(app.getPath('userData'), 'diagnostics')
   const log = startLog(dir)
   trace('app', 'start')
+  prefs.agy = Array.isArray(prefs.agy)
+    ? prefs.agy.filter((x) => x && validId(x.id) && validId(x.native) && prefs.roots.includes(x.cwd))
+    : []
+  for (const row of prefs.agy)
+    if (row.state === 'running') {
+      row.state = 'interrupted'
+      trace('session', 'interrupted', { runtime: 'agy', sessionId: row.id })
+    }
   for (const id of Object.values(prefs.interrupted)) trace('session', 'interrupted', { sessionId: id })
   process.on('uncaughtExceptionMonitor', (error) => trace('app', 'exception', { error }))
   process.on('unhandledRejection', (error) => trace('app', 'rejection', { error }))
@@ -955,6 +1104,7 @@ else {
           cli: m.cli,
           queued: queued.size,
           active: [...tasks.keys(), ...nativeIds.values()].slice(0, 40),
+          agyActive: [...agyTurns.keys(), ...agyTerminals.values()].slice(0, 40),
           browser: browser.health(),
         }
       },
@@ -986,14 +1136,33 @@ else {
         )
         const started = performance.now()
         const sessionId =
-          k === 'deleteSession'
+          k === 'deleteSession' || k === 'desktop'
             ? args[1]
             : k === 'run'
               ? args[0]?.id
               : ['stop', 'approve'].includes(k)
                 ? args[0]
                 : undefined
-        const fields = { method: k, correlationId: randomUUID(), sessionId }
+        const agy = k.startsWith('agy') || (k === 'terminalStart' && args[3]?.runtime === 'agy')
+        const fields = {
+          method: k,
+          correlationId: randomUUID(),
+          sessionId: agy
+            ? k === 'agyRun'
+              ? args[0]?.id
+              : k === 'terminalStart'
+                ? args[3].id
+                : args[0]
+            : sessionId,
+          runtime: agy ? 'agy' : sessionId ? 'claude-code' : undefined,
+          taskId: agy
+            ? k === 'agyRun'
+              ? args[0]?.execution
+              : args[1]
+            : sessionId
+              ? tasks.get(sessionId)
+              : undefined,
+        }
         const frequent = ['browserBounds', 'terminalInput', 'terminalResize', 'ping', 'telemetry'].includes(k)
         if (!frequent) trace('ipc', 'request', fields)
         try {
@@ -1015,6 +1184,7 @@ else {
     disconnect?.()
     trace('app', 'quit')
     ptys.shutdown()
+    for (const { turn } of agyTurns.values()) turn.cancel()
     engine.shutdown().finally(() => {
       try {
         images?.cleanup()

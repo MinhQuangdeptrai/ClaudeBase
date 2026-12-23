@@ -19,6 +19,7 @@ import type { AgentInfo, Detection, EventData, Run, RunEvent, Usage } from './sh
 import { entries } from './entries.js'
 import { redact } from './redact.js'
 import { rememberCatalog } from './catalog.js'
+import { claudeEnv } from './agy'
 
 const execute = promisify(execFile)
 let checked: { signature: string; version: string } | undefined
@@ -68,6 +69,7 @@ type End = Extract<EventData, { type: 'end' }>
 type Send = (event: EventData) => void
 import { isDesktopTool, deskRegistered, deskError } from './desktopState'
 interface Turn {
+  taskId?: string
   sessionId?: string
   abort: AbortController
   requests: Map<string, Answer>
@@ -171,10 +173,10 @@ function launch(turn: Turn, { command, args, cwd, env, signal }: SpawnOptions) {
   const child = spawn(
     windows ? supervisor : command,
     windows ? [String(process.pid), command, ...args] : args,
-    { cwd, env, signal, windowsHide: true, stdio: 'pipe', shell: false },
+    { cwd, env: claudeEnv(env), signal, windowsHide: true, stdio: 'pipe', shell: false },
   )
   turn.child = child
-  const fields = { sessionId: turn.sessionId, correlationId: randomUUID() }
+  const fields = { sessionId: turn.sessionId, taskId: turn.taskId, correlationId: randomUUID() }
   const start = Date.now()
   child.once('spawn', () => trace('cli', 'spawn', fields))
   child.once('error', (error) =>
@@ -271,11 +273,12 @@ export class Engine {
     ) => Promise<unknown>,
   ) {}
 
-  async run(run: Run, panels?: PanelControl) {
+  async run(run: Run, panels?: PanelControl, taskId?: string) {
     if (this.closing) throw Error('ClaudeBase is closing.')
     if (this.active.has(run.id)) throw Error('This session is already running.')
     const turn: Turn = { abort: new AbortController(), requests: new Map() }
     turn.sessionId = run.id
+    turn.taskId = taskId
     this.active.set(run.id, turn)
     turn.done = this.execute(turn, run, panels)
   }
@@ -498,14 +501,24 @@ export class Engine {
               })
               if (r.desktop) {
                 const status = m.mcp_servers?.find((s) => s.name === 'deskdive')?.status
-                const verified = deskRegistered(status, m.tools)
-                trace('cli', verified ? 'connected' : 'failure', { sessionId: r.id, method: 'desktop' })
+                const verified = m.permissionMode === 'default' && deskRegistered(status, m.tools)
+                trace('cli', verified ? 'connected' : 'failure', {
+                  sessionId: r.id,
+                  taskId: turn.taskId,
+                  method: 'desktop',
+                })
                 if (!verified) {
                   end = {
                     type: 'end',
                     status: 'failed',
                     error:
-                      'DeskDive initialization incomplete. Check MCP policy and bundled executable before authorizing another turn.',
+                      m.permissionMode !== 'default'
+                        ? 'DeskDive requires Default permissions. Check Claude Code permission settings.'
+                        : status === 'connected'
+                          ? 'DeskDive tools missing. Check CLI deny rules and MCP tool policy.'
+                          : status === 'needs-auth'
+                            ? deskError('Authentication')
+                            : 'DeskDive MCP connection unverified. Check MCP policy and bundled executable before authorizing another turn.',
                   }
                   return
                 }
@@ -649,7 +662,7 @@ export class Engine {
             if (entry.kind === 'tool' && isDesktopTool(entry.tool) && entry.toolId)
               desktopCalls.add(entry.toolId)
             if (entry.kind === 'result' && entry.toolId && desktopCalls.has(entry.toolId) && entry.failed) {
-              trace('cli', 'failure', { sessionId: r.id, method: 'desktop' })
+              trace('cli', 'failure', { sessionId: r.id, taskId: turn.taskId, method: 'desktop' })
               end = { type: 'end', status: 'failed', error: deskError(entry.text) }
               return
             }

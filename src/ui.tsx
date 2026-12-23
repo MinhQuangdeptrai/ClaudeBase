@@ -7,6 +7,7 @@ const NativeView = lazy(async () => ({ default: (await import('./TerminalView'))
 import { ReplySelection } from './ReplySelection'
 import { useEffect, useLayoutEffect, useState, useReducer, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
+import { useAgy } from './AgyView'
 import { stage, discard, releasePictures, type Photo } from './attachments'
 import {
   ImagePlus,
@@ -205,6 +206,15 @@ function App() {
   const c = open.get(cwd)
   const [computer, setComputer] = useState(() => localStorage.getItem('deskdive.panel') === 'true')
   const panels = usePanels(cwd, p?.roots || emptyRoots)
+  const agy = useAgy(p, () => {
+    setView('')
+    panels.choose('')
+    panels.max(false)
+    if (c && enabled) {
+      void api.panelAccess(c.id, false)
+      allowPanels('')
+    }
+  })
   const [access, allowPanels] = useState('')
   const [requested, showPanel] = useState<Extract<import('./shared').RunEvent, { type: 'panel' }>>()
   const enabled =
@@ -748,6 +758,7 @@ function App() {
   }, [jump, c, c?.entries, c?.loading, isNative])
 
   function select(x: Chat) {
+    agy.hide()
     focusTime.current = performance.now()
     if (c && c !== x) {
       if (enabled) {
@@ -849,6 +860,7 @@ function App() {
     void read(x)
   }
   function load(prefs: Prefs) {
+    agy.hide()
     const path = prefs.cwd
     setTabs((t) => t.filter((item) => prefs.roots.includes(item.cwd)))
     window.dispatchEvent(new Event('desktop-change'))
@@ -988,6 +1000,7 @@ function App() {
     x.usage = undefined
     x.draft = ''
     x.files = []
+    x.desktopFailure = undefined
     x.entries.push({
       kind: 'user',
       text: prompt,
@@ -1164,6 +1177,10 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
+      if (agy.active && e.key === 'Escape') {
+        setView('')
+        return
+      }
       if (e.ctrlKey && e.key === 'Tab' && visibleTabs.length) {
         e.preventDefault()
         const i = visibleTabs.findIndex((t) => t.id === c?.id)
@@ -1507,7 +1524,7 @@ function App() {
               panels.open('Computer Use')
             }}
           >
-            <Monitor /> DeskDive{owner?.id === c.id ? (owner.running ? ' · Active' : ' · Ready') : ''}
+            <Monitor /> DeskDive{owner?.id === c.id ? (owner.running ? ' · In use' : ' · Authorized') : ''}
           </button>
         )}
 
@@ -1603,6 +1620,7 @@ function App() {
       <div
         className={'app ' + p.theme + (low ? ' economical' : '')}
         onPaste={(e) => {
+          if (agy.active) return
           if (!c || readOnly || view || !e.clipboardData.files.length) return
           e.preventDefault()
           if (active(c)) {
@@ -1613,6 +1631,7 @@ function App() {
         }}
         onDragOver={(e) => {
           e.preventDefault()
+          if (agy.active) return
           if (c && !readOnly && !view && !active(c) && e.dataTransfer.types.includes('Files')) setDrag(true)
         }}
         onDragLeave={(e) => {
@@ -1620,6 +1639,7 @@ function App() {
         }}
         onDrop={(e) => {
           e.preventDefault()
+          if (agy.active) return
           setDrag(false)
           if (!e.dataTransfer.files.length) return
           if (c && !readOnly && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
@@ -1648,9 +1668,10 @@ function App() {
             </header>
             <button className="new" onClick={start}>
               <SquarePen />
-              {cwd ? 'New session' : 'Open project'}
+              {cwd ? 'New Claude Code' : 'Open project'}
               <kbd>Ctrl N</kbd>
             </button>
+            {agy.sidebar}
             {cwd && (
               <label className="search">
                 <Search />
@@ -1723,7 +1744,8 @@ function App() {
             </footer>
           </aside>
         )}
-        <main inert={view === 'Settings'}>
+        {agy.body}
+        <main style={agy.active ? { display: 'none' } : undefined} inert={view === 'Settings' || agy.active}>
           <header className="bar">
             {!sidebar && (
               <button className="icon" title="Show sidebar" onClick={() => side(true)}>
@@ -1835,7 +1857,7 @@ function App() {
                     cwd={n.chat.cwd}
                     native={n.launch}
                     command={n.command}
-                    visible={n.chat === c && isNative}
+                    visible={!agy.active && n.chat === c && isNative}
                     onChat={chatView}
                     onClose={() => {}}
                     onExit={(code, msg) => void exited(n.chat, code, msg)}
@@ -2157,7 +2179,7 @@ function App() {
                       .then(() => window.dispatchEvent(new Event('desktop-change')))
                 }}
               >
-                DeskDive · {owner.running ? 'Stop turn' : 'Disconnect'}
+                DeskDive · {owner.running ? 'Stop turn' : 'Cancel authorization'}
               </button>
             )}
             {cwd && (

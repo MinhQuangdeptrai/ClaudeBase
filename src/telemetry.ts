@@ -6,13 +6,18 @@ import { readFile, stat } from 'node:fs/promises'
 export const components = ['app', 'renderer', 'ipc', 'session', 'queue', 'cli', 'browser'] as const
 type Component = (typeof components)[number]
 const events =
-  'start ready quit crash rejection exception error exit request response failure spawn init approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted'.split(
+  'start ready quit crash rejection exception error exit request response failure spawn init connected authorized disconnected approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted'.split(
     ' ',
   )
-const methods =
-  'prefs pet copyText diagnostics fullAccess catalog listFiles watchFiles fileIds describe fileAction external previewFile panelAccess panelReady browserBounds browser terminalStart terminalInput terminalResize terminalClose image removeImage info discover project forget select settings sessions history picture rename deleteSession git diff edit config attach ping doctor maintenance desktop desktopStatus stamp run approve stop telemetry'.split(
+const methods = [
+  'agyInfo',
+  'agyRun',
+  'agyStop',
+  'agyApprove',
+  ...'prefs pet copyText diagnostics fullAccess catalog listFiles watchFiles fileIds describe fileAction external previewFile panelAccess panelReady browserBounds browser terminalStart terminalInput terminalResize terminalClose image removeImage info discover project forget select settings sessions history picture rename deleteSession git diff edit config attach ping doctor maintenance desktop desktopStatus stamp run approve stop telemetry'.split(
     ' ',
-  )
+  ),
+]
 const codes = 'ERROR ENOENT EACCES EPERM EBUSY EPIPE ECONNRESET ETIMEDOUT EINVAL ERR_INVALID_ARG_TYPE'.split(
   ' ',
 )
@@ -20,6 +25,7 @@ const id = (x: unknown) =>
   typeof x === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x) ? x : undefined
 const numeric = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined)
 type Fields = {
+  runtime?: string
   sessionId?: string
   taskId?: string
   correlationId?: string
@@ -42,7 +48,15 @@ function clean(v: any) {
   return {
     timestamp: v.timestamp as string,
     severity: v.severity === 'error' ? 'error' : 'info',
-    provider: v.component === 'cli' || v.component === 'session' ? 'claude-code' : 'claudebase',
+    provider:
+      v.runtime === 'agy' || v.provider === 'agy'
+        ? 'agy'
+        : v.component === 'cli' ||
+            v.component === 'session' ||
+            v.runtime === 'claude-code' ||
+            v.provider === 'claude-code'
+          ? 'claude-code'
+          : 'claudebase',
     component: v.component as Component,
     event: v.event as string,
     sessionId: id(v.sessionId),

@@ -21,7 +21,7 @@ const filters = {
   ...page,
   sessionId: z.string().uuid().optional(),
   taskId: z.string().uuid().optional(),
-  provider: z.enum(['claude-code', 'claudebase']).optional(),
+  provider: z.enum(['claude-code', 'claudebase', 'agy']).optional(),
   correlationId: z.string().uuid().optional(),
   component: z.enum(components).optional(),
   event: z.string().max(32).optional(),
@@ -65,8 +65,9 @@ for (const [name, description] of Object.entries({
       )
         return false
       if (name === 'get_sessions') {
-        if (r.component !== 'session' || !r.sessionId || keys.has(r.sessionId)) return false
-        keys.add(r.sessionId)
+        const key = r.provider + ':' + r.sessionId
+        if (r.component !== 'session' || !r.sessionId || keys.has(key)) return false
+        keys.add(key)
       }
       return true
     })
@@ -89,6 +90,7 @@ const summary = z.object({
   cli: z.number().int().nonnegative(),
   queued: z.number().int().nonnegative(),
   active: z.array(z.string().uuid()).max(40),
+  agyActive: z.array(z.string().uuid()).max(40).optional(),
   browser: z.object({ open: z.boolean(), visible: z.boolean(), loading: z.boolean(), failed: z.boolean() }),
 })
 const liveSummary = async () => summary.safeParse(await live(dir, 'state')).data

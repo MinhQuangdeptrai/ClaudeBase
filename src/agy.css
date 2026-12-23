@@ -1,0 +1,106 @@
+.agyList {
+  flex: none;
+  max-height: 23vh;
+  overflow: auto;
+  padding: 3px 0;
+}
+.agyList button {
+  width: 100%;
+  font-size: 12px;
+}
+.agyList svg,
+.agyMain .bar > svg,
+.agyEmpty svg {
+  color: var(--brand);
+}
+.agyList small {
+  margin-left: auto;
+  color: var(--dim);
+}
+.agyMain .bar {
+  gap: 12px;
+}
+.agyHistory {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 20px max(20px, calc((100% - 840px) / 2));
+  overflow-wrap: anywhere;
+}
+.agyLine {
+  margin: 12px 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.agyLine .prose {
+  white-space: normal;
+}
+.agyLine.user {
+  background: var(--panel);
+  width: fit-content;
+  max-width: 85%;
+  margin-left: auto;
+  padding: 10px 16px;
+  border-radius: 15px;
+}
+.agyLine.tool,
+.agyEmpty small {
+  font-size: 12px;
+  color: var(--dim);
+}
+.agyEmpty {
+  text-align: center;
+  margin-top: 20vh;
+}
+.agyEmpty svg {
+  width: 40px;
+  height: 40px;
+}
+.agyDock,
+.agyPermit,
+.agyIssue {
+  width: min(840px, 95%);
+  margin: 8px auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.agyIssue {
+  color: var(--brand);
+}
+.agyPermit pre {
+  max-height: 20vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.agyPermit button {
+  display: inline-flex;
+  padding: 5px 10px;
+}
+.agyDock {
+  margin-bottom: 22px;
+}
+.agyDock textarea {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  resize: vertical;
+  width: 100%;
+  min-height: 64px;
+}
+.agyDock footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.agyDock select {
+  max-width: 45%;
+  background: var(--panel);
+  color: inherit;
+  padding: 5px;
+}
+.agyMain .cb-terminal {
+  flex: 1;
+  min-height: 0;
+}
