@@ -165,7 +165,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
         node.style.backgroundSize = ''
       }
       if (!host || !walk) return
-      if (track && host.isConnected)
+      if (track?.clientWidth && host.isConnected)
         pos.x = host.getBoundingClientRect().left - track.getBoundingClientRect().left - track.clientLeft
       walk.onfinish = null
       walk.cancel()
@@ -173,7 +173,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
       place()
     }
     function place() {
-      if (!host || !track) return
+      if (!host || !track?.clientWidth) return
       max = Math.max(0, track.clientWidth - host.offsetWidth)
       const inset = swarm ? Math.min(50, max / 2) : 0
       pos.x = Math.max(inset, Math.min(max - inset, pos.x < 0 ? max : pos.x))
@@ -181,6 +181,7 @@ export function Pet({ phase = 'static', superMode = false, color, large, onAvail
     }
     place()
     const resize = new ResizeObserver(() => {
+      if (!track?.clientWidth) return
       if (track && host && max === Math.max(0, track.clientWidth - host.offsetWidth)) return
       const moving = !!walk
       stopWalk()

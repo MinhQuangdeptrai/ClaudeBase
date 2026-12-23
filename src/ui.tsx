@@ -27,6 +27,7 @@ import {
   LoaderCircle,
   MessageSquare,
   Monitor,
+  Orbit,
   Minus,
   PanelLeft,
   Paperclip,
@@ -1828,6 +1829,27 @@ function App() {
                 <PanelButtons panels={panels} count={git?.changes.length || 0} refresh={refresh} />
               </>
             )}
+            <button
+              className="runtimeSwitch"
+              title="Switch to AGY"
+              onClick={async () => {
+                try {
+                  if (cwd) agy.resume(cwd)
+                  else {
+                    const next = await api.project()
+                    if (next.cwd) {
+                      load(next)
+                      agy.resume(next.cwd)
+                    }
+                  }
+                } catch (e) {
+                  error(clean(e))
+                }
+              }}
+            >
+              <Orbit />
+              AGY
+            </button>
           </header>
           <div className="body">
             <div className={'conversation ' + (!cwd ? 'welcome' : '')}>

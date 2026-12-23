@@ -66,6 +66,7 @@ export function AgySettings() {
 }
 export function useAgy(p: Prefs | undefined, before: () => void) {
   const threads = useRef(new Map<string, Thread>()).current
+  const lastOpened = useRef(new Map<string, string>()).current
   const [selected, choose] = useState('')
   const [, paint] = useReducer((n) => n + 1, 0)
   const [info, setInfo] = useState<Info>()
@@ -180,14 +181,15 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
   }
   function open(x: Thread) {
     before()
+    lastOpened.set(x.cwd, x.id)
     choose(x.id)
     follow.current = true
     if (!info) void discover()
     if (x.native && !x.loaded && !x.terminal && !x.execution) void run(x, true)
   }
-  function start() {
+  function start(project = cwd) {
     const id = crypto.randomUUID()
-    const x = { id, cwd, draft: '', messages: [], photos: [], state: 'New' }
+    const x = { id, cwd: project, draft: '', messages: [], photos: [], state: 'New' }
     threads.set(id, x)
     open(x)
   }
@@ -224,9 +226,15 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
   return {
     active: !!t,
     hide,
+    resume(project: string) {
+      const previous = threads.get(lastOpened.get(project) || '')
+      const saved = previous || [...threads.values()].find((thread) => thread.cwd === project)
+      if (saved) open(saved)
+      else start(project)
+    },
     sidebar: cwd && (
       <div className="agyList">
-        <button title="New AGY session" className="row" onClick={start}>
+        <button title="New AGY session" className="row" onClick={() => start()}>
           <Orbit />
           New AGY session
           <Plus />

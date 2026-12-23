@@ -8,7 +8,7 @@ import { verifyDeskDive } from '../src/deskdive.ts'
 import { NtExecutable, NtExecutableResource } from 'pe-library'
 import { Data, Resource } from 'resedit'
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64.')
-const root = 'release/ClaudeBase-1.8-rc1',
+const root = 'release/ClaudeBase-1.8-rc2',
   resources = root + '/resources',
   stage = 'release/stage'
 const read = (p) => readFileSync(p, 'utf8')
@@ -57,8 +57,8 @@ for (const group of Resource.IconGroupEntry.fromEntries(res.entries))
     icons.icons.map((i) => i.data),
   )
 for (const v of Resource.VersionInfo.fromEntries(res.entries)) {
-  v.setFileVersion(1, 8, 0, 1, 1033)
-  v.setProductVersion(1, 8, 0, 1, 1033)
+  v.setFileVersion(1, 8, 0, 2, 1033)
+  v.setProductVersion(1, 8, 0, 2, 1033)
   v.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -108,11 +108,11 @@ if (!process.env.NO_ZIP)
     [
       '-a',
       '-cf',
-      resolve('release/ClaudeBase-1.8-rc1-win32-x64.zip'),
+      resolve('release/ClaudeBase-1.8-rc2-win32-x64.zip'),
       '--exclude=claude-pet',
       '-C',
       'release',
-      'ClaudeBase-1.8-rc1',
+      'ClaudeBase-1.8-rc2',
     ],
     { stdio: 'inherit' },
   )

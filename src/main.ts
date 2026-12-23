@@ -566,7 +566,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       writeFileSync(config, file)
       return data
     }
-    const chosen = await readFile(config, 'utf8').catch(() => '')
+    const chosen = (await readFile(config, 'utf8').catch(() => '')).trim()
     return (
       (/^[a-z]:[\\/]/i.test(chosen) ? await pet(chosen) : null) ??
       (await pet()) ??

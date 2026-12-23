@@ -28,7 +28,20 @@ try {
   assert.equal(await panel.getByText(/^(Ready.*|Connected|Disconnect)$/i).count(), 0)
   assert.equal(await w.evaluate(() => window.base.desktopStatus()), null)
   console.log('PASS verified DeskDive binary, disconnected, no misleading buttons')
-  await w.getByTitle('New AGY session').click()
+  const clawd = w.locator('.clawd canvas')
+  const checkClawd = process.argv.includes('--clawd')
+  if (checkClawd) {
+    await clawd.waitFor()
+    await w.waitForFunction(() => {
+      const canvas = document.querySelector('.clawd canvas')
+      return canvas
+        ?.getContext('2d')
+        .getImageData(0, 0, 48, 40)
+        .data.some((v, i) => i % 4 === 3 && v > 0)
+    })
+  }
+  await w.getByTitle('Hide sidebar').click()
+  await w.getByTitle('Switch to AGY').click()
   await w
     .locator('.agyMain header b')
     .filter({ hasText: /AGY \d+\.\d+\.\d+/ })
@@ -39,6 +52,13 @@ try {
   assert.equal(await w.locator('.agyMain .agyPermit').count(), 0)
   assert.equal((await w.evaluate(() => window.base.diagnostics())).cli, 0)
   console.log('PASS AGY detection without writer or inherited desktop control')
+  await w.getByLabel('AGY prompt').fill('Unsent draft')
+  await w.getByRole('button', { name: '← Claude Code', exact: true }).click()
+  if (checkClawd) await clawd.waitFor()
+  await w.getByTitle('Switch to AGY').click()
+  assert.equal(await w.getByLabel('AGY prompt').inputValue(), 'Unsent draft')
+  console.log('PASS AGY switch with sidebar collapsed and preserved draft')
+  if (checkClawd) console.log('PASS local Clawd frames render before and after switching runtimes')
 } finally {
   await app.close()
 }
