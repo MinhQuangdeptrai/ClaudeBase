@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 const [exe, model] = process.argv.slice(2)
 assert(exe, 'Pass a Windows app. This submits live prompts.')
 const restore = process.env.CB_RESTORE
@@ -87,6 +89,52 @@ try {
     await app.close()
   }
   await start()
+  if (restore && process.argv.includes('--crash-load')) {
+    // Stop only this disposable Electron instance's supervised ACP process during replay.
+    const parent = await app.evaluate(() => process.pid)
+    assert(Number.isSafeInteger(parent) && parent > 0)
+    const crash = promisify(execFile)(
+      'pwsh.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `
+      $ErrorActionPreference='Stop'
+      $until=(Get-Date).AddSeconds(8)
+      $seen=@{}
+      while((Get-Date) -lt $until) {
+        $hostProc=Get-CimInstance Win32_Process -Filter "Name='supervisor.exe' AND ParentProcessId=${parent}"
+        if ($hostProc -and @($hostProc).Count -eq 1) {
+          $seen.host=$true
+          $child=Get-CimInstance Win32_Process -Filter "Name='agy.exe' AND ParentProcessId=$($hostProc.ProcessId)"
+          if ($child) {$seen.child=$true}
+          if($child -and @($child).Count -eq 1 -and $child.CommandLine -match 'acp.+--stdio') {
+            $process=Get-Process -Id $child.ProcessId -ErrorAction Stop
+            if($process.ProcessName -eq 'agy' -and [math]::Abs(($process.StartTime-$child.CreationDate).TotalMilliseconds) -lt 100) {
+              Stop-Process -InputObject $process -ErrorAction Stop
+              exit 0
+            }
+          }
+        }
+        Start-Sleep -Milliseconds 40
+      }
+      Write-Output ($seen.Keys -join ',')
+      exit 1
+    `,
+      ],
+      { windowsHide: true, timeout: 15000 },
+    )
+    await w.waitForTimeout(1300)
+    await w.locator('.agyList .row').nth(1).click()
+    await crash
+    await w
+      .locator('.agyIssue')
+      .filter({ hasText: /exited|lost/ })
+      .waitFor()
+    await w.getByTitle('Close AGY view').click()
+    await w.getByLabel('Prompt', { exact: true }).waitFor()
+    console.log('PASS supervised AGY crash during history load')
+  }
   await w.locator('.agyList .row').nth(1).click()
   await w.locator('.agyHistory').filter({ hasText: code }).waitFor()
   console.log('PASS native restore')
