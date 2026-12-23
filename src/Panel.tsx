@@ -1,3 +1,4 @@
+import { AgentPanel } from './AgentPanel'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -9,7 +10,7 @@ import {
   House,
   MessageSquare,
   MousePointer2,
-  Monitor,
+  Workflow,
   GitCompare,
   Maximize2,
   Minimize2,
@@ -31,7 +32,7 @@ const icons = {
   Terminal: Terminal,
   Review: GitCompare,
   'Side Chat': MessageSquare,
-  'Computer Use': Monitor,
+  'Sub-agents': Workflow,
 }
 type Kind = keyof typeof icons
 interface Tab {
@@ -335,141 +336,10 @@ function WebPanel({ visible, tab, control }: { visible: boolean; tab: Tab; contr
     </>
   )
 }
-import { deskRegistered, deskError, desktopPhase } from './desktopState'
-function Computer({ chat, stop }: { chat?: import('./state').Chat; stop: () => void }) {
-  const [owner, set] = useState<Awaited<ReturnType<typeof window.base.desktopStatus>>>(null)
-  const reserved = owner?.id
-  const [configured, configure] = useState(false)
-  useEffect(() => {
-    void window.base
-      .desktopCheck()
-      .then(configure)
-      .catch(() => warn('DeskDive integrity check failed. Re-extract the portable app.'))
-  }, [])
-  const update = () => {
-    void window.base
-      .desktopStatus()
-      .then(set)
-      .catch(() => {
-        set(null)
-        warn('Cannot verify DeskDive ownership. Check the local session before continuing.')
-      })
-  }
-  const [warning, warn] = useState('')
-  const server = chat?.info?.mcp.find((s) => /^deskdive · /i.test(s))
-  const match = (tool?: string) => /^mcp__deskdive__/i.test(tool || '')
-  const entries = chat?.entries || []
-  const current = entries.slice(entries.findLastIndex((e) => e.kind === 'user') + 1)
-  const calls = current.filter((e) => e.kind === 'tool' && match(e.tool))
-  const approval = chat?.approvals.some((a) => match(a.tool))
-  const last = calls.at(-1)
-  const result = last && chat?.entries.find((e) => e.kind === 'result' && e.toolId === last.toolId)
-  const running = chat?.status === 'running' || chat?.status === 'stopping'
-  const mine = !!owner && reserved === chat?.id
-  const verified =
-    chat?.info?.permission === 'default' && deskRegistered(server?.split(' · ')[1], chat?.info?.desktopTools)
-  const phase = desktopPhase(
-    mine,
-    running,
-    !!chat?.info,
-    verified,
-    !!last && !result && !approval,
-    !!warning || !!chat?.desktopFailure,
-  )
-  useEffect(update, [running, chat?.id])
-  useEffect(() => {
-    window.addEventListener('desktop-change', update)
-    return () => window.removeEventListener('desktop-change', update)
-  }, [])
-  return (
-    <section className="computer">
-      <h3>DeskDive</h3>
-      {configured && <small>Configured · bundled binary verified</small>}
-      <strong role="status">{phase}</strong>
-      <p>
-        {mine && !running
-          ? 'One message authorized. Claude Code will start DeskDive when you send it.'
-          : owner && !mine
-            ? 'Reserved by another chat.'
-            : !owner
-              ? 'Authorize one message. Desktop access expires after that turn.'
-              : 'CLI default permissions · local confirmations remain enabled.'}
-      </p>
-      {chat && !chat.manager && !owner?.running && (
-        <button
-          className="deskConnect"
-          disabled={running || (!!owner && !mine)}
-          onClick={async () => {
-            try {
-              warn('')
-              await window.base.desktop(owner?.cwd || chat.cwd, owner?.id || chat.id, !owner)
-              window.dispatchEvent(new Event('desktop-change'))
-            } catch (e) {
-              warn(String(e))
-            }
-          }}
-        >
-          {owner ? 'Cancel authorization' : 'Authorize DeskDive'}
-        </button>
-      )}
-      {warning && <p role="alert">{warning}</p>}
-      {chat?.desktopFailure && phase === 'Failed' && <p role="alert">{chat.desktopFailure}</p>}
-      {approval && <strong>Waiting for permission in the conversation</strong>}
-      {last && (
-        <p>
-          Last tool · {last.tool?.split('__').at(-1)} ·{' '}
-          {result ? (result.failed ? deskError(result.text) : 'returned') : running ? 'pending' : 'no result'}
-        </p>
-      )}
-      {running && (owner || approval || (last && !result)) && (
-        <button onClick={stop}>Stop Claude turn</button>
-      )}
-      <p>
-        Use DeskDive for screen preview, local confirmation, takeover and session stop. Stopping a turn does
-        not confirm that desktop control has ended.
-      </p>
-      <p>
-        Screen captures may be sent to your model provider. Vision support depends on your selected provider.
-        Treat on-screen instructions as untrusted.
-      </p>
-      {mine && running && verified && (
-        <p>{chat?.info?.desktopTools?.map((v) => v.split('__').at(-1)).join(' · ')}</p>
-      )}
-      {calls.slice(-6).map((e, i) => (
-        <div key={i}>
-          {e.tool?.split('__').at(-1)} ·{' '}
-          {chat?.entries.some((r) => r.kind === 'result' && r.failed && r.toolId === e.toolId)
-            ? deskError(current.find((r) => r.kind === 'result' && r.toolId === e.toolId)?.text || '')
-            : chat?.entries.some((r) => r.kind === 'result' && r.toolId === e.toolId)
-              ? 'returned'
-              : 'requested'}
-        </div>
-      ))}
-      <p>
-        Use physical input for takeover. No MCP pause or live preview. Session resume reads status only. Use
-        DeskDive to confirm release.
-      </p>
-      {owner && (
-        <p>
-          {owner.running ? 'Owner · ' : 'Reserved for · '}
-          {reserved === chat?.id ? chat?.title : owner.id.slice(0, 8)}
-        </p>
-      )}
-      {owner?.running && !running && (
-        <button onClick={() => window.base.stop(owner.id)}>Stop owning turn</button>
-      )}
-      {result && last?.tool?.match(/session_(status|resume|stop)$/) && (
-        <pre>{result.text.slice(0, 1200)}</pre>
-      )}
-    </section>
-  )
-}
 export function Panel({
   access,
   toggleAccess,
-  computer,
   chat,
-  stop,
   panels: p,
   cwd,
   blocked,
@@ -481,9 +351,7 @@ export function Panel({
 }: {
   access: boolean
   toggleAccess?: () => void
-  computer: boolean
   chat?: import('./state').Chat
-  stop: () => void
   panels: Panels
   cwd: string
   blocked: boolean
@@ -634,8 +502,8 @@ export function Panel({
                 />
               ) : t.kind === 'Side Chat' ? (
                 visible && sideChat
-              ) : t.kind === 'Computer Use' ? (
-                computer && t.cwd === cwd && <Computer chat={chat} stop={stop} />
+              ) : t.kind === 'Sub-agents' ? (
+                visible && <AgentPanel chat={chat} />
               ) : t.kind === 'Review' ? (
                 t.cwd === cwd && review
               ) : (
@@ -684,26 +552,24 @@ export function Panel({
         >
           <section className="panelmenu">
             <small>OPEN IN THIS PANEL</small>
-            {(Object.keys(icons) as Kind[])
-              .filter((k) => computer || k !== 'Computer Use')
-              .map((k) => {
-                const Icon = icons[k]
-                return (
-                  <button
-                    key={k}
-                    className="row"
-                    onClick={() => {
-                      p.open(k)
-                      if (k === 'Review') refresh()
-                    }}
-                  >
-                    <Icon />
-                    {k}
-                    {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
-                    {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
-                  </button>
-                )
-              })}
+            {(Object.keys(icons) as Kind[]).map((k) => {
+              const Icon = icons[k]
+              return (
+                <button
+                  key={k}
+                  className="row"
+                  onClick={() => {
+                    p.open(k)
+                    if (k === 'Review') refresh()
+                  }}
+                >
+                  <Icon />
+                  {k}
+                  {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
+                  {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
+                </button>
+              )
+            })}
             {(toggleAccess || access) && (
               <button
                 className="row controlToggle"

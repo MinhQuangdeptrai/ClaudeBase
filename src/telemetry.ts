@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises'
 export const components = ['app', 'renderer', 'ipc', 'session', 'queue', 'cli', 'browser'] as const
 type Component = (typeof components)[number]
 const events =
-  'start ready quit crash rejection exception error exit request response failure spawn init connected authorized disconnected approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted'.split(
+  'start ready quit crash rejection exception error exit request response failure spawn init connected authorized disconnected approval resolved waiting done failed stopped cancel queued dropped dispatched open close navigate loaded timeout interrupted effort-applied'.split(
     ' ',
   )
 const methods = [
@@ -14,6 +14,7 @@ const methods = [
   'agyRun',
   'agyStop',
   'agyApprove',
+  'stopAgent',
   ...'prefs pet copyText diagnostics fullAccess catalog listFiles watchFiles fileIds describe fileAction external previewFile panelAccess panelReady browserBounds browser terminalStart terminalInput terminalResize terminalClose image removeImage info discover project forget select settings sessions history picture rename deleteSession git diff edit config attach ping doctor maintenance desktop desktopStatus stamp run approve stop telemetry'.split(
     ' ',
   ),

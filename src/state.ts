@@ -42,7 +42,6 @@ export type Chat = {
   more?: boolean
   offset: number
   info?: Extract<RunEvent, { type: 'init' }>
-  desktopFailure?: string
   turn?: { started: number; tool?: { id?: string; at: number; name: string; file: string } }
   windowUsage?: Usage
   compact?: Usage['compact']
@@ -139,7 +138,6 @@ export function receive(c: Chat, e: RunEvent) {
       c.approvals = c.approvals.filter((a) => a.requestId !== e.requestId)
       break
     case 'end':
-      if (e.error?.startsWith('DeskDive')) c.desktopFailure = e.error
       if (c.agents)
         c.agents = c.agents.map((a) =>
           ['running', 'pending', 'paused'].includes(a.status) ? { ...a, status: 'No longer reporting' } : a,

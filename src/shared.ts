@@ -20,6 +20,7 @@ export interface Entry {
   delta?: { plus: number; minus: number }
   failed?: boolean
   parent?: string
+  agentId?: string
   at?: number
   messageId?: string
   ultra?: boolean
@@ -72,7 +73,6 @@ export interface Run {
   panels?: boolean
   side?: boolean
   manager?: boolean
-  desktop?: string
   cwd: string
   id: string
   resume: boolean
@@ -110,6 +110,7 @@ export interface Approval {
 }
 export interface AgentInfo {
   id: string
+  parentAgent?: string
   toolId?: string
   status: string
   role?: string
@@ -142,7 +143,6 @@ export type EventData =
       type: 'init'
       model: string
       commands: string[]
-      desktopTools?: string[]
       mcp: string[]
       skills: string[]
       permission?: string

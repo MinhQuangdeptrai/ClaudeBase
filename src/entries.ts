@@ -90,6 +90,11 @@ export function entries(message: {
   const parent = typeof parent_tool_use_id === 'string' ? parent_tool_use_id : undefined
   const role = type === 'system' ? 'notice' : type
   const content = record(body) ? body.content : body
+  // Claude Code inserts this placeholder when resuming an interrupted turn.
+  if (type === 'assistant' && record(body) && body.model === '<synthetic>') {
+    const single = Array.isArray(content) && content.length === 1 ? content[0]?.text : content
+    if (single === 'No response requested.') return []
+  }
   if (typeof content === 'string') return content ? [{ kind: role, text: redact(content), parent }] : []
   const items: Entry[] = []
   if (!Array.isArray(content)) return items

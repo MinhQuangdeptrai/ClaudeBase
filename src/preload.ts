@@ -47,12 +47,10 @@ const methods: (keyof API)[] = [
   'ping',
   'doctor',
   'maintenance',
-  'desktop',
-  'desktopStatus',
-  'desktopCheck',
   'stamp',
   'run',
   'approve',
+  'stopAgent',
   'stop',
 ]
 contextBridge.exposeInMainWorld('base', {

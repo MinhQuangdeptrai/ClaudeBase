@@ -27,7 +27,6 @@ export function Settings({
   show,
   animate,
   external,
-  computer,
   available,
   terminal,
   permission,
@@ -43,7 +42,6 @@ export function Settings({
   show: Switch
   animate: Switch
   external: Switch
-  computer: Switch
   available?: boolean
   terminal: () => void
   permission: string
@@ -148,13 +146,8 @@ export function Settings({
     ],
     [
       'MCP Servers',
-      'deskdive computer use extensions',
+      'extensions tools',
       <>
-        <Toggle value={computer} title="Show Computer Use panel" />
-        <p>
-          Open DeskDive beside the permission selector. Connect for one turn only. Opening the panel grants no
-          access.
-        </p>
         {c && config('mcp', '.mcp.json')}
         {c?.info ? (
           <>
@@ -210,7 +203,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 1.8 RC1</h3>
+        <h3>ClaudeBase 1.9 RC1</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

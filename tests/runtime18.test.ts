@@ -4,47 +4,53 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AgyTurn, agyEnv, claudeEnv, locateAgy, validId, describeFailure } from '../src/agy'
-import { deskRegistered, deskError, desktopPhase } from '../src/desktopState'
+import {
+  AgyTurn,
+  agyEnv,
+  claudeEnv,
+  locateAgy,
+  validId,
+  describeFailure,
+  loadedModel,
+  agyConfiguration,
+} from '../src/agy'
 import { journal, records } from '../src/telemetry'
+import { entries } from '../src/entries'
 
-test('DeskDive requires live registration and every essential tool', () => {
-  const tools = ['desktop_act', 'desktop_observe', 'session_status', 'session_stop'].map(
-    (x) => 'mcp__deskdive__' + x,
-  )
-  assert.equal(deskRegistered('connected', tools), true)
-  for (const status of ['pending', undefined, 'disconnected', 'failed', 'needs-auth'])
-    assert.equal(deskRegistered(status, tools), false)
-  for (const name of tools)
-    assert.equal(
-      deskRegistered(
-        'connected',
-        tools.filter((x) => x !== name),
-      ),
-      false,
-    )
-})
-test('DeskDive cannot show historical readiness for the next message', () => {
-  assert.equal(desktopPhase(false, false, true, true, true, false), 'Disconnected')
-  assert.equal(desktopPhase(true, false, true, true, true, false), 'Authorized')
-  assert.equal(desktopPhase(true, true, false, false, false, false), 'Connecting')
-  assert.equal(desktopPhase(true, true, true, false, true, false), 'Failed')
-  assert.equal(desktopPhase(true, true, true, true, false, false), 'Connected')
-  assert.equal(desktopPhase(true, true, true, true, true, false), 'Active')
-  assert.equal(desktopPhase(true, true, true, true, true, true), 'Failed')
-})
-test('DeskDive actionable failures do not echo sensitive input', () => {
-  for (const [msg, pattern] of [
-    ['No such tool (deny rule)', 'Authorize'],
-    ['physical takeover', 'paused'],
-    ['unknown variant', 'schema'],
-    ['closed', 'transport'],
-    ['401', 'Authentication'],
-  ]) {
-    const tip = deskError(msg + ' private-value')
-    assert(tip.includes(pattern))
-    assert(!tip.includes('private-value'))
+test('AGY shows effort only from the native thought_level selector', () => {
+  const option = {
+    type: 'select',
+    id: 'thought_level',
+    currentValue: 'xhigh',
+    options: [
+      { value: 'xhigh', name: 'Extra' },
+      { value: 'high', name: 'High' },
+    ],
   }
+  assert.deepEqual(agyConfiguration([option]).effort, {
+    id: option.id,
+    currentValue: 'xhigh',
+    options: option.options,
+  })
+  assert.equal(agyConfiguration([{ ...option, id: 'effort' }]).effort, undefined)
+  assert.equal(agyConfiguration([{ ...option, currentValue: 'low' }]).effort, undefined)
+})
+
+test('Only a CLI synthetic placeholder disappears from restored history', () => {
+  const response = (model: string) =>
+    entries({
+      type: 'assistant',
+      message: { model, content: [{ type: 'text', text: 'No response requested.' }] },
+    })
+  assert.equal(response('<synthetic>').length, 0)
+  assert.equal(response('real').length, 1)
+})
+
+test('AGY history load preserves an available selection across a CLI default change', () => {
+  const models = { currentModelId: 'default', availableModels: [{ modelId: 'saved' }] }
+  assert.equal(loadedModel('saved', models), 'saved')
+  assert.equal(loadedModel('removed', models), 'default')
+  assert.equal(loadedModel(undefined, models), 'default')
 })
 test('AGY discovery fails closed on invalid override even with a valid PATH', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'cb-agy-path-'))

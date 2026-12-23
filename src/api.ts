@@ -49,9 +49,6 @@ export interface API {
   ping(): Promise<void>
   doctor(cwd: string): ReturnType<typeof import('./maintenance').doctor>
   maintenance(action: 'info' | 'check' | 'update' | 'notes'): Promise<Maintenance>
-  desktopStatus(): Promise<{ id: string; cwd: string; running: boolean } | null>
-  desktopCheck(): Promise<boolean>
-  desktop(cwd: string, id: string, enable: boolean): Promise<boolean>
   stamp(cwd: string, id: string): Promise<number>
   catalog(cwd: string, effort?: boolean): Promise<Catalog>
   listFiles(cwd: string, path: string): Promise<FilePage>
@@ -102,8 +99,9 @@ export interface API {
   attach(path: string): Promise<string[]>
   image(owner: string, bytes: Uint8Array): Promise<string>
   removeImage(owner: string, id: string): Promise<void>
-  run(run: Omit<Run, 'images' | 'desktop'> & { imageIds?: string[]; background?: boolean }): Promise<void>
+  run(run: Omit<Run, 'images'> & { imageIds?: string[]; background?: boolean }): Promise<void>
   approve(id: string, key: string, allow: boolean, answers?: Record<string, string>): Promise<void>
+  stopAgent(id: string, agent: string): Promise<void>
   stop(id: string): Promise<void>
   onEvent(cb: (e: RunEvent) => void): () => void
 }

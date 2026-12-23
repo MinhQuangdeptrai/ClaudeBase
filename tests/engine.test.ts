@@ -47,65 +47,6 @@ function fixture(
   return { events, engine, end }
 }
 
-test('DeskDive registration, permissions and tool errors stop a failed turn without retries', async () => {
-  for (const reason of ['missing', 'permission', 'denied']) {
-    const r = { ...request(), desktop: 'fixture' }
-    let repeated = false
-    const { events, engine, end } = fixture(async function* ({ options }) {
-      assert.equal(options.strictMcpConfig, true)
-      assert.deepEqual(options.mcpServers, { deskdive: { command: 'fixture', args: ['mcp'] } })
-      assert.equal(options.permissionMode, 'default')
-      yield {
-        type: 'system',
-        subtype: 'init',
-        model: 'fixture',
-        session_id: r.id,
-        permissionMode: reason === 'permission' ? 'bypassPermissions' : 'default',
-        tools:
-          reason === 'missing'
-            ? []
-            : ['session_status', 'session_stop', 'desktop_observe', 'desktop_act'].map(
-                (n) => 'mcp__deskdive__' + n,
-              ),
-        mcp_servers: [{ name: 'deskdive', status: 'connected' }],
-      }
-      yield {
-        type: 'assistant',
-        message: {
-          content: [{ type: 'tool_use', id: 'obs', name: 'mcp__deskdive__desktop_observe', input: {} }],
-        },
-      }
-      yield {
-        type: 'user',
-        message: {
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: 'obs',
-              is_error: true,
-              content: 'No such tool due to permissions deny rule',
-            },
-          ],
-        },
-      }
-      repeated = true
-    })
-    await engine.run(r)
-    await end
-    const result = events.at(-1)
-    assert(result?.type === 'end' && result.status === 'failed')
-    assert.match(
-      result.error || '',
-      reason === 'missing' ? /tools missing/ : reason === 'permission' ? /Default/ : /Authorize/,
-    )
-    assert.equal(repeated, false)
-    assert.equal(
-      events.some((e) => e.type === 'entry' && e.entry.kind === 'tool'),
-      reason === 'denied',
-    )
-  }
-})
-
 test('native session and model passed once, no automatic grants or prompt suggestions', async () => {
   const r = request()
   r.model = 'vendor/name'
@@ -151,6 +92,44 @@ test('native session and model passed once, no automatic grants or prompt sugges
   assert(events[0].type === 'init' && events[0].commands.join() === 'compact')
   assert(events[3].type === 'end' && events[3].status === 'done' && events[3].usage?.duration === 12)
   assert(!JSON.stringify(events).includes('hidden'))
+})
+
+test('Claude sub-agent events stay attached to their native task and parent session', async () => {
+  const r = request()
+  const { events, engine, end } = fixture(async function* () {
+    for (const id of ['first', 'second']) {
+      yield {
+        type: 'system',
+        subtype: 'task_started',
+        task_type: 'local_agent',
+        task_id: id,
+        description: id,
+        tool_use_id: id + '-tool',
+      }
+    }
+    yield {
+      type: 'assistant',
+      agent_id: 'second',
+      parent_tool_use_id: 'second-tool',
+      message: { model: 'native', content: [{ type: 'text', text: 'from second' }] },
+    }
+    yield {
+      type: 'system',
+      subtype: 'task_notification',
+      task_id: 'first',
+      status: 'completed',
+      summary: 'done',
+    }
+    yield ok
+  })
+  await engine.run(r)
+  await end
+  const result = events.find((event) => event.type === 'entry' && event.entry.agentId)
+  assert(result?.type === 'entry' && result.id === r.id && result.entry.agentId === 'second')
+  const agents = events.filter((event) => event.type === 'agent')
+  assert(agents.some((event) => event.agent.id === 'first' && event.agent.status === 'completed'))
+  assert(!agents.some((event) => event.agent.id === 'second' && event.agent.status === 'completed'))
+  await assert.rejects(engine.stopAgent(r.id, 'other'), /no longer has a live/)
 })
 
 test('multiple images travel in order in one native message, including an image-only prompt', async () => {

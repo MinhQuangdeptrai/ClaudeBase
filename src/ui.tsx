@@ -1,3 +1,4 @@
+import { RuntimeSelector } from './RuntimeSelector'
 import { useMemo, lazy, Suspense } from 'react'
 import type { NativeLaunch } from './api'
 import { measurements, usePressure } from './performance'
@@ -26,8 +27,6 @@ import {
   Layers,
   LoaderCircle,
   MessageSquare,
-  Monitor,
-  Orbit,
   Minus,
   PanelLeft,
   Paperclip,
@@ -138,12 +137,6 @@ function App() {
   const [tabs, setTabs] = useState<Tab[]>(() => JSON.parse(localStorage.getItem('tabs') || '[]'))
   const [native, setNative] = useState<{ chat: Chat; launch: NativeLaunch; command?: string }[]>([])
   const consoles = native.map((n) => n.chat.cwd)
-  const [owner, trackOwner] = useState<Awaited<ReturnType<typeof api.desktopStatus>>>(null)
-  useEffect(() => {
-    const update = () => void api.desktopStatus().then(trackOwner)
-    window.addEventListener('desktop-change', update)
-    return () => window.removeEventListener('desktop-change', update)
-  }, [])
   const [dashboard, manage] = useState(true)
   const [jump, target] = useState<{ id: string; hit: string }>()
   const { low, upgrade } = usePressure()
@@ -205,7 +198,6 @@ function App() {
     follow = useRef(true)
   const cwd = p?.cwd || ''
   const c = open.get(cwd)
-  const [computer, setComputer] = useState(() => localStorage.getItem('deskdive.panel') === 'true')
   const panels = usePanels(cwd, p?.roots || emptyRoots)
   const agy = useAgy(p, () => {
     setView('')
@@ -219,9 +211,7 @@ function App() {
   const [access, allowPanels] = useState('')
   const [requested, showPanel] = useState<Extract<import('./shared').RunEvent, { type: 'panel' }>>()
   const enabled =
-    !!c &&
-    !c.manager &&
-    (access === c.id || (!active(c) && mode === 'bypassPermissions' && !c.panelsOff && !owner))
+    !!c && !c.manager && (access === c.id || (!active(c) && mode === 'bypassPermissions' && !c.panelsOff))
   useEffect(() => {
     if (access && c?.id !== access) {
       void api.panelAccess(access, false)
@@ -262,8 +252,13 @@ function App() {
   }, [c])
   const availableModel = (c?.model ?? p?.model) || data.model || c?.info?.model || 'CLI default'
   const capabilities = data.models.find((m) => m.id === availableModel)
+  const effortKey = 'claude.effort:' + availableModel
+  const storedEffort = localStorage.getItem(effortKey) as Run['effort']
+  const requestedEffort = c?.effort ?? (c?.manager ? undefined : storedEffort || undefined)
   const selectedEffort =
-    !capabilities?.locked && c?.effort && capabilities?.effort?.includes(c.effort) ? c.effort : undefined
+    !capabilities?.locked && requestedEffort && capabilities?.effort?.includes(requestedEffort)
+      ? requestedEffort
+      : undefined
   const typed = c?.draft || ''
   const suggestionsForSlash =
     !view && !dismissed && /^\/[\w:-]*$/.test(typed)
@@ -282,15 +277,10 @@ function App() {
     } else draft('/' + name + (name === 'effort' ? ' status' : ' '))
   }
   const checkEffort = view === 'Effort'
+  const verifyEffort = checkEffort || (!!requestedEffort && !capabilities?.effort?.length && !agy.active)
   const floating = checkEffort || view === 'Model' || view === 'Permissions' || view === 'Context'
   const effective = c && active(c) ? c.info?.permission : undefined
-  const label = c?.manager
-    ? 'Read only'
-    : owner?.id === c?.id && owner
-      ? 'CLI default'
-      : effective === 'default'
-        ? 'manual'
-        : effective || mode
+  const label = c?.manager ? 'Read only' : effective === 'default' ? 'manual' : effective || mode
   const shortModel =
     capabilities?.name && capabilities.name !== availableModel && capabilities.name.length < 32
       ? capabilities.name
@@ -337,7 +327,7 @@ function App() {
     if (!p) return
     let valid = true
     api
-      .catalog(cwd, checkEffort)
+      .catalog(cwd, verifyEffort)
       .then((v) => {
         if (valid) setData(v)
       })
@@ -350,7 +340,7 @@ function App() {
     return () => {
       valid = false
     }
-  }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model' || view === 'Effort', checkEffort])
+  }, [cwd, !!p, rev, c?.info, view === 'Commands' || view === 'Model' || view === 'Effort', verifyEffort])
   const running = [...cache.values()].filter(active)
   const busy = c?.manager
     ? active(c)
@@ -864,7 +854,6 @@ function App() {
     agy.hide()
     const path = prefs.cwd
     setTabs((t) => t.filter((item) => prefs.roots.includes(item.cwd)))
-    window.dispatchEvent(new Event('desktop-change'))
     setP(prefs)
     setView('')
     query('')
@@ -1001,7 +990,6 @@ function App() {
     x.usage = undefined
     x.draft = ''
     x.files = []
-    x.desktopFailure = undefined
     x.entries.push({
       kind: 'user',
       text: prompt,
@@ -1025,10 +1013,9 @@ function App() {
         thinking: capabilities?.adaptive ? x.thinking : undefined,
         ultracode: x.ultracode,
         panels: enabled,
-        mode: owner?.id === x.id || x.manager ? 'manual' : mode,
+        mode: x.manager ? 'manual' : mode,
       })
     } catch (e) {
-      window.dispatchEvent(new Event('desktop-change'))
       x.entries.pop()
       x.sent = undefined
       x.photos = photos
@@ -1079,7 +1066,6 @@ function App() {
         audit(x.id, 'lookup requested')
       if (e.type === 'init' && x.manager) localStorage.setItem('manager.saved', x.id)
       if (e.type === 'end') {
-        window.dispatchEvent(new Event('desktop-change'))
         x.stamp = undefined
         if (x.saved)
           void api
@@ -1241,9 +1227,6 @@ function App() {
     window.addEventListener('focus', check)
     return () => window.removeEventListener('focus', check)
   }, [c, c?.status, readOnly])
-  useEffect(() => {
-    if (owner?.id === c?.id && owner?.running !== !!busy) window.dispatchEvent(new Event('desktop-change'))
-  }, [busy, owner?.id])
   if (!p) return null
   const fresh = c && !readOnly && !c.entries.length && !c.loading && !active(c)
 
@@ -1453,6 +1436,14 @@ function App() {
             <Slash />
           </button>
           <span className="spacer" />
+          {!c.manager && (
+            <RuntimeSelector
+              runtime="claude"
+              select={(runtime) => {
+                if (runtime === 'agy') agy.resume(cwd)
+              }}
+            />
+          )}
           <button
             data-trigger
             aria-expanded={view === 'Model'}
@@ -1506,28 +1497,13 @@ function App() {
           data-trigger
           title="Permission mode"
           aria-expanded={view === 'Permissions'}
-          disabled={active(c) || c.manager || owner?.id === c.id}
+          disabled={active(c) || c.manager}
           onClick={() => toggle('Permissions')}
         >
           <ShieldCheck />
           {modeNames[label as Run['mode']] || label}
           <ChevronDown />
         </button>
-        {!c.manager && (
-          <button
-            className="deskShortcut"
-            title="DeskDive · Computer Use"
-            aria-pressed={owner?.id === c.id}
-            onClick={() => {
-              setView('')
-              setComputer(true)
-              localStorage.setItem('deskdive.panel', 'true')
-              panels.open('Computer Use')
-            }}
-          >
-            <Monitor /> DeskDive{owner?.id === c.id ? (owner.running ? ' · In use' : ' · Authorized') : ''}
-          </button>
-        )}
 
         <div className="spacer" />
         {git?.branch && (
@@ -1606,6 +1582,10 @@ function App() {
               apply={(effort, ultra) => {
                 c.effort = effort
                 c.ultracode = ultra
+                if (!c.manager) {
+                  if (effort) localStorage.setItem(effortKey, effort)
+                  else localStorage.removeItem(effortKey)
+                }
                 paint()
               }}
             />
@@ -1829,27 +1809,6 @@ function App() {
                 <PanelButtons panels={panels} count={git?.changes.length || 0} refresh={refresh} />
               </>
             )}
-            <button
-              className="runtimeSwitch"
-              title="Switch to AGY"
-              onClick={async () => {
-                try {
-                  if (cwd) agy.resume(cwd)
-                  else {
-                    const next = await api.project()
-                    if (next.cwd) {
-                      load(next)
-                      agy.resume(next.cwd)
-                    }
-                  }
-                } catch (e) {
-                  error(clean(e))
-                }
-              }}
-            >
-              <Orbit />
-              AGY
-            </button>
           </header>
           <div className="body">
             <div className={'conversation ' + (!cwd ? 'welcome' : '')}>
@@ -2067,9 +2026,7 @@ function App() {
               <Panel
                 access={enabled}
                 toggleAccess={
-                  !enabled && (!c || c.manager || readOnly || owner || mode === 'plan')
-                    ? undefined
-                    : toggleAccess
+                  !enabled && (!c || c.manager || readOnly || mode === 'plan') ? undefined : toggleAccess
                 }
                 sideChat={
                   secondary && (
@@ -2158,9 +2115,7 @@ function App() {
                 git={git}
                 panels={panels}
                 cwd={cwd}
-                computer={computer}
                 chat={c}
-                stop={stop}
                 blocked={view === 'Context' || (!!view && !floating) || !!err || drag}
                 refresh={refresh}
                 attach={(name) => {
@@ -2191,19 +2146,6 @@ function App() {
             )}
           </div>
           <footer className="status">
-            {owner && (
-              <button
-                onClick={() => {
-                  if (owner.running) void api.stop(owner.id)
-                  else
-                    void api
-                      .desktop(owner.cwd, owner.id, false)
-                      .then(() => window.dispatchEvent(new Event('desktop-change')))
-                }}
-              >
-                DeskDive · {owner.running ? 'Stop turn' : 'Cancel authorization'}
-              </button>
-            )}
             {cwd && (
               <button title={cwd} className="truncate" onClick={() => toggle('Projects')}>
                 <Folder />
@@ -2213,7 +2155,7 @@ function App() {
             {enabled && (
               <button className="panelAccess" title="Revoke panel access" onClick={toggleAccess}>
                 <Globe />
-                {ownsTerminal || mode === 'plan' || owner ? 'Panel access paused ×' : 'Panel control on ×'}
+                {ownsTerminal || mode === 'plan' ? 'Panel access paused ×' : 'Panel control on ×'}
               </button>
             )}
             <div className="spacer" />
@@ -2292,24 +2234,6 @@ function App() {
               (v) => {
                 localStorage.setItem('links.external', String(v))
                 setExternal(v)
-              },
-            ]}
-            computer={[
-              computer,
-              (v) => {
-                if (!v && owner?.running) {
-                  error('Stop the active DeskDive turn before disabling the panel.')
-                  return
-                }
-                localStorage.setItem('deskdive.panel', String(v))
-                setComputer(v)
-                if (!v) {
-                  if (owner && !owner.running)
-                    void api
-                      .desktop(owner.cwd, owner.id, false)
-                      .then(() => window.dispatchEvent(new Event('desktop-change')))
-                  for (const tab of panels.tabs) if (tab.kind === 'Computer Use') panels.close(tab)
-                }
               },
             ]}
           />

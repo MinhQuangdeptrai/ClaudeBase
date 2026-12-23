@@ -1,7 +1,6 @@
 import { startLog, trace } from './telemetry'
 import { AgyTurn, agyInfo, locateAgy, validId, type AgyRow } from './agy'
 import { serveDiagnostics } from './diagnostic-pipe'
-import { verifyDeskDive } from './deskdive'
 import { freemem } from 'node:os'
 import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
 import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
@@ -85,7 +84,6 @@ function panelControl(
 let updating = false
 let lastUpdate = ''
 let availableVersion = ''
-let desk: { id: string; cwd: string; exe: string } | undefined
 const nativeOwners = new Map<string, string>()
 const nativeIds = new Map<string, string>()
 const agyTerminals = new Map<string, string>()
@@ -225,10 +223,6 @@ function event(e: RunEvent) {
     modeChanged = true
   }
   if (e.type === 'end') {
-    if (desk?.id === e.id) {
-      trace('cli', 'disconnected', { method: 'desktop', sessionId: e.id, taskId })
-      desk = undefined
-    }
     if (!readers.delete(e.id)) void review.finish(e.id, (value) => event({ id: e.id, type: 'review', value }))
     if (modeChanged)
       try {
@@ -330,7 +324,7 @@ function agyOwner(id: string, execution: string) {
 }
 function agyFree(cwd: string) {
   check(
-    !quitting && !updating && !desk && !busy.has(cwd) && !terminals.has(cwd),
+    !quitting && !updating && !busy.has(cwd) && !terminals.has(cwd),
     'Workspace busy. Finish the active turn or use another project.',
   )
 }
@@ -365,7 +359,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(
       request &&
         Object.keys(request).every((key) =>
-          ['id', 'execution', 'cwd', 'prompt', 'model', 'imageIds'].includes(key),
+          ['id', 'execution', 'cwd', 'prompt', 'model', 'effort', 'configure', 'imageIds'].includes(key),
         ),
       'Invalid AGY request.',
     )
@@ -377,6 +371,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'AGY session busy.')
     if (prompt !== undefined) check(text(prompt, 200000).trim())
     if (request.model !== undefined) model(request.model)
+    if (request.effort !== undefined) model(request.effort)
+    check(request.configure === undefined || request.configure === true)
     if (imageIds !== undefined)
       check(prompt && Array.isArray(imageIds) && imageIds.length <= 5 && imageIds.every(validId))
     const path = locateAgy(prefs.agyPath)
@@ -384,11 +380,11 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     let row = rows.find((x) => x.id === id)
     check(!row || row.cwd === cwd, 'Wrong AGY workspace.')
     if (!row) {
-      check(prompt, 'AGY session missing.')
+      check(prompt || request.configure, 'AGY session missing.')
       row = { id, cwd, state: 'running' }
       rows.unshift(row)
     }
-    check(prompt || validId(row.native), 'No saved AGY conversation.')
+    check(prompt || request.configure || validId(row.native), 'No saved AGY conversation.')
     const previous = row.state
     const turn = new AgyTurn()
     const fields = { runtime: 'agy', sessionId: id, taskId: execution, correlationId: execution }
@@ -412,7 +408,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         },
         blocks,
       )
-      row.state = turn.cancelled ? 'stopped' : prompt ? 'done' : previous
+      row.state = turn.cancelled ? 'stopped' : prompt ? 'done' : previous === 'running' ? 'done' : previous
       trace('session', turn.cancelled ? 'stopped' : prompt ? 'done' : 'loaded', fields)
       return row
     } catch (e) {
@@ -430,7 +426,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   catalog: (cwd, effort) =>
     catalog(
       cwd ? root(cwd) : '',
-      effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) && !updating && !desk
+      effort === true && cwd && !busy.has(cwd) && !terminals.has(cwd) && !updating
         ? async (path) => {
             check(!updating)
             probing++
@@ -472,7 +468,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       if (panelGrant?.id === id) panelGrant = undefined
       return false
     }
-    check(!busy.has(prefs.cwd) && !desk, 'Enable panel control before starting a turn.')
+    check(!busy.has(prefs.cwd), 'Enable panel control before starting a turn.')
     panelGrant = { id, key: randomUUID() }
     return true
   },
@@ -499,12 +495,12 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         trace('cli', 'spawn', { runtime: 'agy', taskId: key, sessionId: id, correlationId: key })
         return key
       }
-      check(!starting.has(id) && !desk, 'Session starting or desktop control reserved.')
+      check(!starting.has(id), 'Session starting.')
       starting.add(id)
       let reserved = false
       try {
         await available(cwd, id)
-        check(!busy.has(cwd) && !terminals.has(cwd) && !updating && !desk, 'Project busy.')
+        check(!busy.has(cwd) && !terminals.has(cwd) && !updating, 'Project busy.')
         terminals.add(cwd)
         reserved = true
         const d = await detect()
@@ -653,7 +649,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     return prefs
   },
   async forget(path) {
-    if (desk?.cwd === path && !busy.has(path)) desk = undefined
     check(
       ![...readers.values()].includes(path) && !busy.has(path) && !terminals.has(path),
       'Close the active turn or console first.',
@@ -699,7 +694,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           !updating &&
           !starting.has(id) &&
           !queued.has(id) &&
-          desk?.id !== id &&
           !busy.has(cwd) &&
           !terminals.has(cwd) &&
           !readers.has(id),
@@ -795,74 +789,11 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
   async stamp(cwd, id) {
     return (await session(root(cwd), uuid(id)))?.lastModified || 0
   },
-  async desktopCheck() {
-    if (!app.isPackaged) return false
-    await verifyDeskDive(join(process.resourcesPath, 'deskdive', 'deskdive.exe'))
-    return true
-  },
-  async desktopStatus() {
-    return desk ? { id: desk.id, cwd: desk.cwd, running: busy.get(desk.cwd) === desk.id } : null
-  },
-  async desktop(cwd, id, enable) {
-    root(cwd)
-    uuid(id)
-    check(typeof enable === 'boolean')
-    if (!enable) {
-      if (desk?.id === id && desk.cwd === cwd) {
-        check(!busy.has(cwd), 'Stop the active turn first.')
-        desk = undefined
-      }
-      return false
-    }
-    const free = () => !readers.size && !busy.size && !terminals.size && !starting.size && !updating && !desk
-    check(free(), 'Finish other sessions and disconnect DeskDive first.')
-    const bundled = join(process.resourcesPath, 'deskdive', 'deskdive.exe')
-    let exe: string
-    if (app.isPackaged) {
-      await verifyDeskDive(bundled)
-      exe = bundled
-    } else {
-      const pick = await dialog.showOpenDialog(win, {
-        title: 'Choose a trusted local deskdive.exe',
-        properties: ['openFile'],
-        filters: [{ name: 'DeskDive', extensions: ['exe'] }],
-      })
-      if (pick.canceled) return false
-      exe = realpathSync(pick.filePaths[0])
-    }
-    check(/^[a-z]:[\\/].*[\\/]deskdive\.exe$/i.test(exe))
-    const answer = await dialog.showMessageBox(win, {
-      type: 'warning',
-      message: 'Allow DeskDive for the next turn?',
-      detail:
-        exe +
-        '\n' +
-        cwd +
-        '\nScreenshots may reach your configured model provider. Desktop actions can affect other applications. Keep local confirmation and takeover enabled.',
-      buttons: ['Cancel', 'Connect once'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (answer.response !== 1) return false
-    check(free() && !(await liveSessions(home)).length && free(), 'Another session is active.')
-    desk = { id, cwd, exe }
-    trace('cli', 'authorized', { method: 'desktop', sessionId: id })
-    return true
-  },
   async maintenance(action) {
     if (action === 'notes')
       await shell.openExternal('https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md')
     const locked = () =>
-      !!(
-        probing ||
-        readers.size ||
-        busy.size ||
-        starting.size ||
-        terminals.size ||
-        ptys.size ||
-        desk ||
-        quitting
-      )
+      !!(probing || readers.size || busy.size || starting.size || terminals.size || ptys.size || quitting)
     if (action === 'update') {
       check(!updating && !locked(), 'Close active sessions and terminals first.')
       updating = true
@@ -903,22 +834,11 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         typeof resume === 'boolean' &&
         (text(prompt, 200000).trim() || r.imageIds?.length),
     )
-    check(
-      !updating &&
-        (!desk ||
-          (desk.id === id &&
-            desk.cwd === cwd &&
-            prefs.cwd === cwd &&
-            !r.background &&
-            !r.manager &&
-            !r.side &&
-            mode === 'manual')),
-      'Update or desktop reservation active. Return to the reserved chat or disconnect DeskDive.',
-    )
+    check(!updating, 'CLI update in progress.')
     model(r.model)
     if (mode === 'bypassPermissions')
       check(
-        !r.manager && !r.side && !r.background && !desk && prefs.cwd === cwd,
+        !r.manager && !r.side && !r.background && prefs.cwd === cwd,
         'Full access is only available to foreground chats.',
       )
     check(r.effort === undefined || ['low', 'medium', 'high', 'xhigh', 'max'].includes(r.effort))
@@ -933,7 +853,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       const independent = r.manager === true || r.side === true
       check(!(r.side && r.manager))
       await available(root(cwd), id, independent)
-      if (desk && app.isPackaged) await verifyDeskDive(desk.exe)
       check(!readers.has(id) && ![...busy.values()].includes(id), 'Session busy.')
       if (independent) readers.set(id, cwd)
       else {
@@ -951,7 +870,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         return
       }
       check(!resume || native, 'Native transcript missing. Refresh sessions or start a new one.')
-      if (!independent && !r.background && !desk && mode !== 'plan' && r.panels === true && prefs.cwd === cwd)
+      if (!independent && !r.background && mode !== 'plan' && r.panels === true && prefs.cwd === cwd)
         panelGrant = { id, key: randomUUID() }
       if (!r.background && !r.side) prefs.selected[cwd] = id
       if (!independent) prefs.interrupted[cwd] = id
@@ -968,7 +887,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           id,
           side: r.side === true,
           mode: independent ? 'manual' : mode,
-          desktop: desk?.id === id ? desk.exe : undefined,
           manager: r.manager === true,
           prompt,
           resume: !!native,
@@ -978,7 +896,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           thinking: r.thinking,
           ultracode: r.ultracode,
         },
-        r.panels === true && !independent && !r.background && !desk && mode !== 'plan'
+        r.panels === true && !independent && !r.background && mode !== 'plan'
           ? panelControl(cwd, id, mode === 'bypassPermissions')
           : undefined,
         tasks.get(id),
@@ -990,7 +908,6 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
         state.delete(id)
       }
       if (reserved && !readers.delete(id)) review.cancel(id)
-      if (desk?.id === id) desk = undefined
       if (reserved && busy.get(cwd) === id) {
         busy.delete(cwd)
         if (previousInterrupted) prefs.interrupted[cwd] = previousInterrupted
@@ -1006,6 +923,10 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
       starting.delete(id)
       cancelled.delete(id)
     }
+  },
+  async stopAgent(id, agent) {
+    check(typeof agent === 'string' && agent.length <= 160)
+    await engine.stopAgent(uuid(id), agent)
   },
   async stop(id) {
     trace('session', 'cancel', { sessionId: id, taskId: tasks.get(id) })
@@ -1136,11 +1057,11 @@ else {
         )
         const started = performance.now()
         const sessionId =
-          k === 'deleteSession' || k === 'desktop'
+          k === 'deleteSession'
             ? args[1]
             : k === 'run'
               ? args[0]?.id
-              : ['stop', 'approve'].includes(k)
+              : ['stop', 'stopAgent', 'approve'].includes(k)
                 ? args[0]
                 : undefined
         const agy = k.startsWith('agy') || (k === 'terminalStart' && args[3]?.runtime === 'agy')

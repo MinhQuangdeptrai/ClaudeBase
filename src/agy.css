@@ -93,6 +93,7 @@
 }
 .agyDock {
   margin-bottom: 22px;
+  position: relative;
 }
 .agyDock textarea {
   background: transparent;
@@ -106,12 +107,33 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
-.agyDock select {
-  max-width: 45%;
-  background: var(--panel);
-  color: inherit;
-  padding: 5px;
+.agyDock footer > button {
+  min-width: 0;
+  gap: 5px;
+}
+.agyDock footer > button .truncate {
+  max-width: 160px;
+}
+.agyOptions {
+  right: 12px;
+  bottom: 46px;
+  max-height: min(45vh, 400px);
+  width: min(325px, 95%);
+  overflow: auto;
+}
+.agyOptions header {
+  display: flex;
+  gap: 8px;
+}
+.agyOptions input {
+  min-width: 0;
+  flex: 1;
+}
+.agyOptions small {
+  display: block;
+  color: var(--dim);
 }
 .agyMain .cb-terminal {
   flex: 1;

@@ -11,15 +11,17 @@ export type AgyRow = {
   cwd: string
   native?: string
   model?: string
+  effort?: string
   state: 'running' | 'done' | 'failed' | 'stopped' | 'interrupted'
 }
 export type AgyEvent = {
   runtime: 'agy'
   id: string
   execution: string
-  type: 'user' | 'assistant' | 'tool' | 'permission' | 'model' | 'ready'
+  type: 'user' | 'assistant' | 'tool' | 'permission' | 'model' | 'ready' | 'configuration'
   text: string
   key?: string
+  configuration?: AgyConfiguration
 }
 export type AgyRequest = {
   id: string
@@ -27,7 +29,32 @@ export type AgyRequest = {
   cwd: string
   prompt?: string
   model?: string
+  effort?: string
+  configure?: true
   imageIds?: string[]
+}
+type AgyOption = { value: string; name: string }
+type AgySelect = { id: string; currentValue: string; options: AgyOption[] }
+export type AgyConfiguration = { model?: AgySelect; effort?: AgySelect }
+
+export function agyConfiguration(options: unknown): AgyConfiguration {
+  const read = (id: string) => {
+    if (!Array.isArray(options)) return
+    const choice = options.find((o) => o?.id === id && o.type === 'select')
+    if (typeof choice?.currentValue !== 'string' || !Array.isArray(choice.options)) return
+    const values: AgyOption[] = []
+    for (const option of choice.options.slice(0, 150)) {
+      if (
+        typeof option?.value === 'string' &&
+        /^[\w./:-]{1,120}$/.test(option.value) &&
+        typeof option.name === 'string'
+      )
+        values.push({ value: option.value, name: redact(option.name).slice(0, 100) })
+    }
+    if (!values.some((o) => o.value === choice.currentValue)) return
+    return { id, currentValue: choice.currentValue, options: values }
+  }
+  return { model: read('model'), effort: read('thought_level') }
 }
 export const validId = (x: unknown): x is string =>
   typeof x === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
@@ -62,6 +89,15 @@ export function locateAgy(override = '', env = process.env) {
       if (basename(exe).toLowerCase() === 'agy.exe' && statSync(exe).isFile()) return exe
     } catch {}
   throw Error('AGY unavailable. Choose agy.exe under Settings → AGY.')
+}
+export function loadedModel(
+  saved: string | undefined,
+  models?: {
+    currentModelId?: string
+    availableModels?: { modelId: string }[]
+  },
+) {
+  return saved && models?.availableModels?.some((m) => m.modelId === saved) ? saved : models?.currentModelId
 }
 export async function agyInfo(override: string, models = false) {
   const path = locateAgy(override)
@@ -127,7 +163,7 @@ export class AgyTurn {
     emit: (e: AgyEvent) => void,
     images: ImageBlock[] = [],
   ) {
-    const { id, execution, cwd, prompt, model } = request
+    const { id, execution, cwd, prompt, model, effort, configure } = request
     const fields = { runtime: 'agy' as const, sessionId: id, taskId: execution, correlationId: execution }
     const signal = this.abort.signal
     const child = spawn(supervisor, [String(process.pid), path, 'acp', '--stdio'], {
@@ -257,7 +293,7 @@ export class AgyTurn {
       const init = await rpc('initialize', {
         protocolVersion: 1,
         clientCapabilities: {},
-        clientInfo: { name: 'ClaudeBase', version: '1.8' },
+        clientInfo: { name: 'ClaudeBase', version: '1.9' },
       })
       if (init?.protocolVersion !== 1) throw Error('Unsupported AGY protocol.')
       if (row.native && !init.agentCapabilities?.loadSession) throw Error('AGY cannot restore this session.')
@@ -271,15 +307,49 @@ export class AgyTurn {
       if (!validId(config?.sessionId) || (row.native && row.native !== config.sessionId))
         throw Error('Unexpected AGY session identity.')
       row.native = config.sessionId
-      row.model = config.models?.currentModelId
-      save()
+      let choices = agyConfiguration(config.configOptions)
+      const setOption = async (configId: string, value: string) => {
+        const result = await rpc('session/set_config_option', { sessionId: row.native, configId, value })
+        return agyConfiguration(result?.configOptions)
+      }
       if (prompt && config.modes?.currentModeId !== 'default')
         throw Error('AGY requires Default mode. Check native settings.')
-      if (prompt && model && model !== row.model) {
+      if ((prompt || configure) && model && choices.model?.options.some((o) => o.value === model)) {
+        if (model !== choices.model.currentValue) choices = await setOption(choices.model.id, model)
+        if (choices.model?.currentValue !== model) throw Error('AGY did not confirm the selected model.')
+      } else if ((prompt || configure) && model && model !== config.models?.currentModelId) {
         if (!config.models?.availableModels?.some((m: any) => m.modelId === model))
           throw Error('Model unavailable for this AGY session.')
         await rpc('session/set_model', { sessionId: row.native, modelId: model })
-        row.model = model
+        // The legacy method returns no model-specific options.
+        choices = {}
+      }
+      emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
+      row.model =
+        prompt || configure
+          ? model || choices.model?.currentValue || config.models?.currentModelId
+          : choices.model?.options.some((o) => o.value === model)
+            ? model
+            : loadedModel(model, config.models) || choices.model?.currentValue
+      save()
+      if ((prompt || configure) && effort) {
+        if (!choices.effort?.options.some((level) => level.value === effort))
+          throw Error('AGY does not offer that effort for the selected model. Recheck Effort before sending.')
+        if (effort !== choices.effort.currentValue) choices = await setOption(choices.effort.id, effort)
+        if (choices.effort?.currentValue !== effort) throw Error('AGY did not confirm the selected effort.')
+        emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
+        trace('session', 'effort-applied', { ...fields, method: 'agyRun' })
+      }
+      if (prompt || configure) row.effort = effort
+      else if (row.model !== choices.model?.currentValue) {
+        emit({
+          runtime: 'agy',
+          id,
+          execution,
+          type: 'configuration',
+          text: '',
+          configuration: { model: choices.model },
+        })
       }
       output('model', row.model || 'AGY default')
       trace('session', 'init', fields)
