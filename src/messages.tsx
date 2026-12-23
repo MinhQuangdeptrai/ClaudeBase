@@ -333,6 +333,7 @@ const Row = memo(function Row({
   if (e.kind === 'assistant')
     return (
       <article data-message={e.messageId || rowKey(e)}>
+{e.runtime && <small className="runtimeCredit" title={e.model}>{e.runtime==='agy'?'Antigravity':'Claude Code'}</small>}
         {/[\x1b]|^[ \t]*[┌╭│]/m.test(e.text) ? (
           <TerminalText text={e.text} />
         ) : (

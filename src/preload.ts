@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { API } from './api'
 const methods: (keyof API)[] = [
-  'agyInfo',
+  'memory','link','agyInfo',
   'agyRun',
   'agyStop',
   'agyApprove',

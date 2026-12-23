@@ -23,3 +23,7 @@ export function redact(text: string): string {
     )
     .replace(/(\b[a-z]{2,20}:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[redacted]@')
 }
+
+export function safe(value:string){
+return redact(value).replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'[redacted]').replace(/\b(?:AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|xox[baprs]-[\w-]{12,})/g,'[redacted]').replace(/((?:password|secret|token|api[_ -]?key|credential|cookie)\s*["']?\s*(?:is\s+|[:=]\s*)["']?)[^\r\n,;}]+/gi,'$1[redacted]')
+}

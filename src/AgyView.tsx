@@ -137,7 +137,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
     for (const x of threads.values())
       if (!p.roots.includes(x.cwd) && !x.execution && !x.terminal) threads.delete(x.id)
     for (const row of p.agy || [])
-      if (!threads.has(row.id) && p.roots.includes(row.cwd))
+      if (!row.link && !threads.has(row.id) && p.roots.includes(row.cwd))
         threads.set(row.id, { ...row, draft: '', photos: [], messages: [] })
     paint()
   }, [p])
@@ -259,7 +259,7 @@ export function useAgy(p: Prefs | undefined, before: () => void) {
     },
     sidebar: cwd && (
       <div className="agyList">
-        <button title="New AGY session" className="row" onClick={() => start()}>
+        <button title="New AGY session" className="row" onClick={() => window.dispatchEvent(new Event('new-agy'))}>
           <Orbit />
           New AGY session
           <Plus />

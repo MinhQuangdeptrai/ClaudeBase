@@ -1,3 +1,5 @@
+import {MemoryPanel} from './MemoryPanel'
+import {NotebookText} from 'lucide-react'
 import { AgentPanel } from './AgentPanel'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -31,7 +33,7 @@ const icons = {
   Browser: Globe,
   Terminal: Terminal,
   Review: GitCompare,
-  'Side Chat': MessageSquare,
+  'Side Chat': MessageSquare,Memory:NotebookText,
   'Sub-agents': Workflow,
 }
 type Kind = keyof typeof icons
@@ -500,7 +502,7 @@ export function Panel({
                   cwd={t.cwd}
                   attach={attach}
                 />
-              ) : t.kind === 'Side Chat' ? (
+              ) : t.kind==='Memory' ? (visible && (chat&&!chat.manager?<MemoryPanel key={chat.id} chat={chat}/>:<small>Open a main conversation.</small>)) : t.kind === 'Side Chat' ? (
                 visible && sideChat
               ) : t.kind === 'Sub-agents' ? (
                 visible && <AgentPanel chat={chat} />

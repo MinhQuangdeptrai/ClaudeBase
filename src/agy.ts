@@ -7,6 +7,7 @@ import { redact } from './redact'
 import { trace } from './telemetry'
 
 export type AgyRow = {
+ link?:string
   id: string
   cwd: string
   native?: string
@@ -24,6 +25,7 @@ export type AgyEvent = {
   configuration?: AgyConfiguration
 }
 export type AgyRequest = {
+ link?:string
   id: string
   execution: string
   cwd: string
@@ -293,7 +295,7 @@ export class AgyTurn {
       const init = await rpc('initialize', {
         protocolVersion: 1,
         clientCapabilities: {},
-        clientInfo: { name: 'ClaudeBase', version: '1.9' },
+        clientInfo: { name: 'ClaudeBase', version: '2.0' },
       })
       if (init?.protocolVersion !== 1) throw Error('Unsupported AGY protocol.')
       if (row.native && !init.agentCapabilities?.loadSession) throw Error('AGY cannot restore this session.')

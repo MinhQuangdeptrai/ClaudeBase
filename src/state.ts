@@ -1,6 +1,18 @@
 import type { Photo } from './attachments'
 import type { Entry, RunEvent, Approval, Usage, Session } from './shared'
 export type Chat = {
+ runtime?:'agy'|'claude'
+ agyId?:string
+ agyModel?:string
+ agyEffort?:string
+ agyConfig?:import('./agy').AgyConfiguration
+ acp?:string
+ agyPermission?:import('./agy').AgyEvent
+ transition?:string
+ pendingRuntime?:'agy'|'claude'
+ claudeNative?:boolean
+ contextSize?:number
+ sharing?:boolean
   model?: string
   mode?: import('./shared').Run['mode']
   secondary?: Chat

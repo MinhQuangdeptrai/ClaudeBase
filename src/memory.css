@@ -1,0 +1,17 @@
+.memoryPane{height:100%;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.5}
+.memoryPane>*{flex-shrink:0}
+.memoryPane header,.switchBox{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.memoryPane pre,.switchBox pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font:13px/1.55 inherit}
+.memoryPane summary{cursor:pointer;padding:6px 0}
+.memoryPane hr{border:0;border-top:1px solid var(--line);width:100%;margin:2px}
+.memoryPane textarea,.memoryPane input:not([type=checkbox]),.memoryPane select,.linkedSelect,.memNote,.switchBox{color:inherit;background:var(--panel);padding:8px;border-radius:8px;border:1px solid var(--line)}
+.memoryPane textarea{height:86px;resize:vertical}
+.memoryPane button,.switchBox button{background:var(--bg);padding:5px 9px;border-radius:6px;margin-right:4px;border:1px solid var(--line);font-size:12px}
+.memoryPane button[aria-pressed=true],.memoryPane button:hover,.switchBox button:hover{color:#db825e}
+.memoryPane small,.runtimeCredit{font-size:12px;opacity:.72}
+.runtimeCredit{display:block;margin-bottom:4px;font-weight:550}
+.memoryPane [role=alert]{color:#e68a71;overflow-wrap:anywhere}
+.switchBox{margin:6px auto;font-size:13px;flex-wrap:wrap}
+.linkedSelect{max-width:min(18vw,175px);font-size:13px;cursor:pointer;text-overflow:ellipsis}
+.linkedSelect option{background:var(--panel);color:inherit}
+.linkStatus{font-size:12px;opacity:.8;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
