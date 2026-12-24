@@ -37,6 +37,7 @@ export interface Picture {
   name?: string
 }
 export interface History {
+  swarmRequest?: import('./swarm').SwarmRequestState
   link?: import('./continuity').Link
   entries: Entry[]
   more: boolean

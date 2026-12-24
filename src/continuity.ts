@@ -246,7 +246,14 @@ PRAGMA user_version=2;`)
       }))
     })
     let totalUsage: Usage | undefined
+    let swarmRequest: History['swarmRequest']
     if (!offset) {
+      const swarm = this.db
+        .prepare(
+          "select status from turns where uid=? and runtime='agy' and json_extract(metrics,'$.swarmRequested')=1 order by seq desc limit 1",
+        )
+        .get(link.uid)
+      swarmRequest = swarm?.status as History['swarmRequest']
       const aggregate = this.db
         .prepare(
           "select sum(json_extract(usage,'$.input')) as input,sum(json_extract(usage,'$.output')) as output from turns where uid=? and usage is not null",
@@ -258,6 +265,7 @@ PRAGMA user_version=2;`)
     return {
       entries,
       total: totalUsage,
+      swarmRequest,
       next: selected[0]?.seq || 0,
       more: rows.length > selected.length,
       link,

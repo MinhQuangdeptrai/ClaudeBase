@@ -5,6 +5,7 @@ import { join, basename, isAbsolute } from 'node:path'
 import { realpathSync, statSync } from 'node:fs'
 import { redact } from './redact'
 import { trace } from './telemetry'
+import { hasSwarmCommand, swarmPrompt } from './swarm'
 
 export type AgyRow = {
   link?: string
@@ -14,6 +15,7 @@ export type AgyRow = {
   model?: string
   effort?: string
   efforts?: Record<string, string>
+  permissionMode?: AgyPermissionMode
   state: 'running' | 'done' | 'failed' | 'stopped' | 'interrupted'
 }
 export type AgyEvent = {
@@ -37,10 +39,20 @@ export type AgyRequest = {
   effort?: string
   configure?: true
   imageIds?: string[]
+  swarm?: true
+  permissionMode?: AgyPermissionMode
 }
+export type AgyPermissionMode = 'default' | 'auto' | 'full-access'
+export const validAgyPermission = (mode: unknown): mode is AgyPermissionMode =>
+  mode === 'default' || mode === 'auto' || mode === 'full-access'
 type AgyOption = { value: string; name: string }
 type AgySelect = { id: string; currentValue: string; options: AgyOption[] }
-export type AgyConfiguration = { model?: AgySelect; effort?: AgySelect }
+export type AgyConfiguration = {
+  model?: AgySelect
+  effort?: AgySelect
+  permission?: AgySelect
+  swarm?: boolean
+}
 
 export function agyConfiguration(options: unknown): AgyConfiguration {
   const read = (id: string) => {
@@ -59,8 +71,14 @@ export function agyConfiguration(options: unknown): AgyConfiguration {
     if (!values.some((o) => o.value === choice.currentValue)) return
     return { id, currentValue: choice.currentValue, options: values }
   }
-  return { model: read('model'), effort: read('thought_level') }
+  return { model: read('model'), effort: read('thought_level'), permission: read('mode') }
 }
+
+const skipPermissions = '--dangerously-skip-permissions'
+export function agyAcpArgs(mode: AgyPermissionMode) {
+  return ['acp', '--stdio', ...(mode === 'full-access' ? [skipPermissions] : [])]
+}
+
 export function agyTerminalArgs(row: AgyRow) {
   const args = ['--conversation', row.native!]
   if (row.model && /^[\w./:\[\]-]{1,180}$/.test(row.model) && !row.model.startsWith('-'))
@@ -69,6 +87,8 @@ export function agyTerminalArgs(row: AgyRow) {
   // which has no verified equivalent in the CLI flags.
   if (row.effort && ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(row.effort))
     args.push('--effort', row.effort)
+  if (row.permissionMode === 'auto') args.push('--mode', 'auto')
+  if (row.permissionMode === 'full-access') args.push(skipPermissions)
   return args
 }
 export const validId = (x: unknown): x is string =>
@@ -152,6 +172,10 @@ export function describeFailure(message: string) {
   if (/quota|429|resource.exhausted/i.test(message)) return 'Antigravity quota exhausted or rate limited.'
   if (/not found|unknown session/i.test(message))
     return 'Antigravity conversation unavailable. Check account and workspace.'
+  if (/image|vision|media type/i.test(message))
+    return 'Antigravity could not process this image. Check the selected model and attachment format.'
+  if (/ECONNREFUSED|ENOTFOUND|connection|timed out|TLS/i.test(message))
+    return 'Antigravity could not reach its provider. Check the connection and try again.'
   return 'Antigravity request failed. Check native login, permissions and connection.'
 }
 const supervisor = join(
@@ -178,10 +202,11 @@ export class AgyTurn {
     emit: (e: AgyEvent) => void,
     images: ImageBlock[] = [],
   ) {
-    const { id, execution, cwd, prompt, model, effort, configure } = request
+    const { id, execution, cwd, prompt, model, effort, configure, swarm } = request
     const fields = { runtime: 'agy' as const, sessionId: id, taskId: execution, correlationId: execution }
     const signal = this.abort.signal
-    const child = spawn(supervisor, [String(process.pid), path, 'acp', '--stdio'], {
+    const permission = request.permissionMode ?? row.permissionMode ?? 'default'
+    const child = spawn(supervisor, [String(process.pid), path, ...agyAcpArgs(permission)], {
       cwd,
       env: agyEnv(),
       windowsHide: true,
@@ -219,6 +244,8 @@ export class AgyTurn {
       if (bytes > 4000000) throw Error('Antigravity output limit reached.')
       emit({ runtime: 'agy', id, execution, type, text: redact(value), key })
     }
+    let commands: boolean | undefined
+    let announceCommands: (() => void) | undefined
     const handle = (msg: any) => {
       if (!msg.method) {
         if (!waiting || msg.id !== waiting.id) return
@@ -255,8 +282,14 @@ export class AgyTurn {
         )
         return
       }
-      if (!matches || msg.method !== 'session/update' || (loading && prompt)) return
+      if (!matches || msg.method !== 'session/update') return
       const u = p.update
+      if (u.sessionUpdate === 'available_commands_update') {
+        commands = hasSwarmCommand(u.availableCommands)
+        announceCommands?.()
+        return
+      }
+      if (loading && prompt) return
       if (
         u.sessionUpdate === 'agent_message_chunk' ||
         (loading && u.sessionUpdate === 'user_message_chunk')
@@ -331,8 +364,23 @@ export class AgyTurn {
         const result = await rpc('session/set_config_option', { sessionId: row.native, configId, value })
         return agyConfiguration(result?.configOptions)
       }
-      if (prompt && config.modes?.currentModeId !== 'default')
-        throw Error('Antigravity requires Default mode. Check native settings.')
+      const nativeMode = permission === 'auto' ? 'auto' : 'default'
+      const available = choices.permission?.options.some((o) => o.value === nativeMode)
+      const checkMode = !!prompt || !!request.permissionMode
+      let reportedMode = choices.permission?.currentValue ?? config.modes?.currentModeId
+      if (prompt && !row.permissionMode && reportedMode !== 'default')
+        throw Error('Antigravity requires Default mode. Choose a permission mode before sending.')
+      if (checkMode && permission === 'auto' && !available)
+        throw Error(
+          'Antigravity Auto mode requires an OS terminal sandbox and native rollout. Select another permission mode.',
+        )
+      if (checkMode && reportedMode !== nativeMode) {
+        if (!choices.permission || !available)
+          throw Error('Antigravity did not offer its Default mode. Check native settings.')
+        choices = await setOption(choices.permission.id, nativeMode)
+        reportedMode = choices.permission?.currentValue
+        if (reportedMode !== nativeMode) throw Error('Antigravity did not confirm the permission mode.')
+      }
       if ((prompt || configure) && model && choices.model?.options.some((o) => o.value === model)) {
         if (model !== choices.model.currentValue) choices = await setOption(choices.model.id, model)
         if (choices.model?.currentValue !== model)
@@ -342,7 +390,7 @@ export class AgyTurn {
           throw Error('Model unavailable for this Antigravity session.')
         await rpc('session/set_model', { sessionId: row.native, modelId: model })
         // The legacy method returns no model-specific options.
-        choices = {}
+        choices = { permission: choices.permission }
       }
       // Keep a newly allocated native identity even if configuration is rejected.
       save()
@@ -370,20 +418,42 @@ export class AgyTurn {
         row.effort = choices.effort?.currentValue
         if (effectiveModel && row.effort) row.efforts = { ...row.efforts, [effectiveModel]: row.effort }
       }
+      if (checkMode && (choices.permission?.currentValue ?? reportedMode) !== nativeMode)
+        throw Error('Antigravity changed the permission mode while applying settings.')
+      if (request.permissionMode) row.permissionMode = request.permissionMode
       row.model = effectiveModel
       save()
-      emit({ runtime: 'agy', id, execution, type: 'configuration', text: '', configuration: choices })
+      if ((configure || swarm) && commands === undefined) {
+        await new Promise<void>((resolve) => {
+          const timeout = setTimeout(resolve, 900)
+          announceCommands = () => {
+            clearTimeout(timeout)
+            resolve()
+          }
+          void closed.then(announceCommands)
+        })
+        announceCommands = undefined
+      }
+      emit({
+        runtime: 'agy',
+        id,
+        execution,
+        type: 'configuration',
+        text: '',
+        configuration: { ...choices, swarm: commands },
+      })
+      if (swarm && commands !== true)
+        throw Error('This Antigravity runtime did not advertise /swarm. Check availability in Native CLI.')
       output('model', row.model || 'Antigravity default')
       trace('session', 'init', fields)
       if (!prompt) return
       loading = false
       output('ready', 'Running')
+      const pictureBlocks = images.map((i) => ({ type: 'image', mimeType: i.media_type, data: i.data }))
+      const textBlock = { type: 'text', text: swarm ? swarmPrompt(prompt) : prompt }
       const result = await rpc('session/prompt', {
         sessionId: row.native,
-        prompt: [
-          ...images.map((i) => ({ type: 'image', mimeType: i.media_type, data: i.data })),
-          { type: 'text', text: prompt },
-        ],
+        prompt: swarm ? [textBlock, ...pictureBlocks] : [...pictureBlocks, textBlock],
       })
       if (result?.stopReason !== 'end_turn' && !signal.aborted)
         throw Error('Antigravity stopped without completing the turn.')

@@ -7,8 +7,9 @@ import { Vault } from './vault'
 let vault: Vault
 let book: Continuity
 import { startLog, trace } from './telemetry'
-import { AgyTurn, agyInfo, agyTerminalArgs, locateAgy, validId, type AgyRow } from './agy'
+import { AgyTurn, agyInfo, agyTerminalArgs, locateAgy, validAgyPermission, validId, type AgyRow } from './agy'
 import { serveDiagnostics } from './diagnostic-pipe'
+import { createLiveControl, redactSensitive, type LiveConsoleEntry } from './live-control'
 import { freemem } from 'node:os'
 import { doctor, installation, latest, newer, updateNative, liveSessions } from './maintenance'
 import { clipboard, shell, app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
@@ -38,6 +39,8 @@ import type { RunEvent } from './shared'
 const home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 const page = join(import.meta.dirname, 'index.html')
 let win: BrowserWindow
+const headless = process.env.CLAUDEBASE_HEADLESS === '1' || process.argv.includes('--headless')
+const windowActive = () => !win?.isDestroyed() && (headless || (win.isVisible() && !win.isMinimized()))
 let browser: PreviewBrowser
 let panelGrant: { id: string; key: string } | undefined
 const openings = new Map<string, (ok: boolean) => void>()
@@ -55,9 +58,7 @@ function panelControl(
         busy.get(cwd) === id &&
         prefs.cwd === cwd &&
         prefs.selected[cwd] === id &&
-        !win.isDestroyed() &&
-        win.isVisible() &&
-        !win.isMinimized(),
+        !win.isDestroyed(),
       'Panel control unavailable. Return to this chat and check access.',
     )
   return async (input) => {
@@ -508,6 +509,8 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
             'link',
             'adopt',
             'contextOptions',
+            'swarm',
+            'permissionMode',
           ].includes(key),
         ),
       'Invalid Antigravity request.',
@@ -520,9 +523,23 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
     agyFree(cwd)
     check(!agyTurns.has(id) && ![...agyTerminals.values()].includes(id), 'Antigravity session busy.')
     if (prompt !== undefined) check(text(prompt, 200000).trim())
+    check(
+      request.swarm === undefined || (request.swarm === true && prompt && request.link),
+      'Swarm requires an explicit task in an Antigravity conversation.',
+    )
+    if (prompt) check(!/^\s*\/swarm(?=\s|$)/i.test(prompt), 'Use the Swarm control or open the native board.')
     if (request.model !== undefined) model(request.model)
     if (request.effort !== undefined) model(request.effort)
     check(request.configure === undefined || request.configure === true)
+    check(
+      request.permissionMode === undefined ||
+        (request.configure === true &&
+          request.link &&
+          !request.adopt &&
+          !prompt &&
+          validAgyPermission(request.permissionMode)),
+      'Change Antigravity permissions separately from sending a task.',
+    )
     if (imageIds !== undefined)
       check(prompt && Array.isArray(imageIds) && imageIds.length <= 5 && imageIds.every(validId))
     const link = request.link ? book.find(cwd, uuid(request.link)) : undefined
@@ -579,7 +596,7 @@ const api: Omit<API, 'onVisible' | 'onFiles' | 'onEvent' | 'onTerminal' | 'onBro
           git,
           false,
           request.contextOptions,
-          { provider: 'agy' },
+          { provider: 'agy', ...(request.swarm && { swarmRequested: true }) },
           !!row.native,
         )
         prefs.selected[cwd] = link.id
@@ -1227,6 +1244,7 @@ else {
   process.on('exit', () => log.flush())
   let disconnect: (() => void) | undefined
   app.on('second-instance', () => {
+    if (headless) return
     if (win?.isMinimized()) win.restore()
     win?.focus()
   })
@@ -1240,6 +1258,10 @@ else {
       trace('app', 'database-ready', { durationMs: Math.round(performance.now() - started) })
     } catch (error) {
       trace('app', 'exception', { error })
+      if (headless) {
+        app.quit()
+        return
+      }
       const selected = await dialog.showMessageBox({
         type: 'error',
         title: 'ClaudeBase · Workspace recovery',
@@ -1291,6 +1313,10 @@ else {
       height: 860,
       minWidth: 800,
       minHeight: 580,
+      show: !headless,
+      skipTaskbar: headless,
+      focusable: !headless,
+      paintWhenInitiallyHidden: headless,
       backgroundColor: '#18191c',
       titleBarStyle: 'hidden',
       titleBarOverlay: true,
@@ -1302,6 +1328,7 @@ else {
         sandbox: true,
         webviewTag: false,
         devTools: !app.isPackaged,
+        backgroundThrottling: !headless,
       },
     })
     win.webContents.on('did-start-loading', () => {
@@ -1310,7 +1337,7 @@ else {
       queued.clear()
     })
     win.on('closed', () => disposeFiles?.())
-    const reportVisibility = () => win.webContents.send('visibility', win.isVisible() && !win.isMinimized())
+    const reportVisibility = () => win.webContents.send('visibility', windowActive())
     win.on('minimize', () => win.webContents.send('visibility', false))
     win.on('hide', () => win.webContents.send('visibility', false))
     win.on('show', reportVisibility)
@@ -1329,22 +1356,51 @@ else {
     })
     win.webContents.on('did-finish-load', () => trace('renderer', 'ready'))
     win.webContents.on('did-fail-load', () => trace('renderer', 'failure'))
+    const liveConsole: LiveConsoleEntry[] = []
+    win.webContents.on('console-message', (...args: any[]) => {
+      const ev = args[0]
+      const levelRaw = typeof ev?.level === 'string' ? ev.level : args[1]
+      const message = typeof ev?.message === 'string' ? ev.message : String(args[2] ?? '')
+      const line = typeof ev?.lineNumber === 'number' ? ev.lineNumber : typeof args[3] === 'number' ? args[3] : undefined
+      const source = typeof ev?.sourceId === 'string' ? ev.sourceId : typeof args[4] === 'string' ? args[4] : undefined
+      const level =
+        levelRaw === 3 || levelRaw === 'error'
+          ? 'error'
+          : levelRaw === 2 || levelRaw === 'warning' || levelRaw === 'warn'
+            ? 'warning'
+            : 'info'
+      liveConsole.push({
+        ts: new Date().toISOString(),
+        level,
+        text: redactSensitive(message).slice(0, 600),
+        source: source ? source.slice(-120) : undefined,
+        line,
+      })
+      if (liveConsole.length > 250) liveConsole.splice(0, liveConsole.length - 250)
+    })
+    const reportState = async () => {
+      const m = await api.diagnostics()
+      return {
+        version: app.getVersion(),
+        processes: m.processes,
+        cpu: m.cpu,
+        memoryMiB: m.memory,
+        cli: m.cli,
+        queued: queued.size,
+        active: [...tasks.keys(), ...nativeIds.values()].slice(0, 40),
+        agyActive: [...agyTurns.keys(), ...agyTerminals.values()].slice(0, 40),
+        browser: browser.health(),
+      }
+    }
+    const liveControlHandler = createLiveControl({
+      win,
+      consoleLogs: liveConsole,
+      getHealth: reportState,
+      diagnosticsDir: dir,
+    })
     disconnect = serveDiagnostics(
       dir,
-      async () => {
-        const m = await api.diagnostics()
-        return {
-          version: app.getVersion(),
-          processes: m.processes,
-          cpu: m.cpu,
-          memoryMiB: m.memory,
-          cli: m.cli,
-          queued: queued.size,
-          active: [...tasks.keys(), ...nativeIds.values()].slice(0, 40),
-          agyActive: [...agyTurns.keys(), ...agyTerminals.values()].slice(0, 40),
-          browser: browser.health(),
-        }
-      },
+      reportState,
       async () => {
         if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return
         const picture = await win.webContents.capturePage()
@@ -1362,6 +1418,7 @@ else {
         })
         if (response === 1) return jpg.toString('base64')
       },
+      liveControlHandler,
     )
     trace('app', 'ready')
     for (const [k, fn] of Object.entries(api))

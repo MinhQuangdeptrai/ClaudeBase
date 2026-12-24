@@ -1,5 +1,6 @@
 import { Doctor, Performance, Updates } from './Diagnostics'
 import { AgySettings } from './AgyView'
+import { AgyPetSettings, type useAgyPetPrefs } from './AgyPet'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, Check, Search, RefreshCw } from 'lucide-react'
 import type { Prefs, Theme } from './api'
@@ -18,6 +19,7 @@ function Toggle({ value: [on, change], title }: { value: Switch; title: string }
 }
 export function Settings({
   provider,
+  agyPet,
   initialPage,
   prefs,
   model,
@@ -35,6 +37,7 @@ export function Settings({
   permission,
 }: {
   provider: ProviderView
+  agyPet: ReturnType<typeof useAgyPetPrefs>
   initialPage?: string
   prefs: Prefs
   fallbackModels: React.ReactNode
@@ -60,6 +63,7 @@ export function Settings({
   )
   const pages = [
     ['Antigravity', 'runtime antigravity model path', <AgySettings />],
+    ['AgyPet', 'antigravity mascot skin animations', <AgyPetSettings prefs={agyPet} />],
     [
       'General',
       'browser links external default',
@@ -110,6 +114,7 @@ export function Settings({
           'Next session|Ctrl Tab',
           'Search sessions|Ctrl K',
           'Terminal|Ctrl + backtick',
+          'Native Antigravity Swarm Board|Alt S',
           'Settings|Ctrl ,',
           'Add line|Shift Enter',
           'Stop turn|Esc',
@@ -212,7 +217,7 @@ export function Settings({
       'About',
       'version license',
       <>
-        <h3>ClaudeBase 2.0 RC3</h3>
+        <h3>ClaudeBase 2.0 RC6</h3>
         <p>Claude Code {version || 'unavailable'}</p>
         <p>Third-party notices are available in THIRD-PARTY.txt and docs.</p>
       </>,

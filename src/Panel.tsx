@@ -38,6 +38,7 @@ const icons = {
   Memory: NotebookText,
   Context: NotebookText,
   'Sub-agents': Workflow,
+  'Swarm Board': Workflow,
 }
 type Kind = keyof typeof icons
 interface Tab {
@@ -352,6 +353,7 @@ export function Panel({
   git,
   review,
   sideChat,
+  swarm,
   attach,
   refresh,
 }: {
@@ -364,6 +366,7 @@ export function Panel({
   blocked: boolean
   git?: import('./shared').Git
   sideChat: ReactNode
+  swarm?: ReactNode
   review: ReactNode
   attach: (name: string) => void
   refresh: () => void
@@ -523,6 +526,9 @@ export function Panel({
                 ))
               ) : t.kind === 'Side Chat' ? (
                 visible && sideChat
+              ) : t.kind === 'Swarm Board' ? (
+                visible &&
+                (swarm || <small>Select an Antigravity conversation to open its native board.</small>)
               ) : t.kind === 'Sub-agents' ? (
                 visible && <AgentPanel chat={chat} />
               ) : t.kind === 'Review' ? (
@@ -573,24 +579,26 @@ export function Panel({
         >
           <section className="panelmenu">
             <small>OPEN IN THIS PANEL</small>
-            {(Object.keys(icons) as Kind[]).map((k) => {
-              const Icon = icons[k]
-              return (
-                <button
-                  key={k}
-                  className="row"
-                  onClick={() => {
-                    p.open(k)
-                    if (k === 'Review') refresh()
-                  }}
-                >
-                  <Icon />
-                  {k}
-                  {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
-                  {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
-                </button>
-              )
-            })}
+            {(Object.keys(icons) as Kind[])
+              .filter((k) => k !== 'Swarm Board' || chat?.runtime === 'agy')
+              .map((k) => {
+                const Icon = icons[k]
+                return (
+                  <button
+                    key={k}
+                    className="row"
+                    onClick={() => {
+                      p.open(k)
+                      if (k === 'Review') refresh()
+                    }}
+                  >
+                    <Icon />
+                    {k}
+                    {p.tabs.some((t) => t.cwd === cwd && t.kind === k && t.parked) && <small>Reopen</small>}
+                    {p.visibleTabs.some((t) => t.kind === k) && <i className="dot" />}
+                  </button>
+                )
+              })}
             {(toggleAccess || access) && (
               <button
                 className="row controlToggle"

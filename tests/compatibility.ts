@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { respond } from './provider'
@@ -15,6 +15,13 @@ const cfg = join(root, 'config'),
 await mkdir(cfg)
 await mkdir(cwd)
 const command = String.raw`printf 'BASH=%s\n' "$BASH_VERSION"; pwd; git --version; node --version; printf '%s\n' '東京 · C:\Program Files\Orbit'; command -v python; python --version; rc=$?; printf 'python_exit=%s\n' "$rc"; exit "$rc"`
+const lua = process.argv.includes('--lua')
+const fixture = join(cwd, 'sample.lua')
+if (lua) await writeFile(fixture, 'local function add(a,b)\n  return a-b\nend\n')
+let start = 0
+function mark(name: string) {
+  if (lua) console.log(name, Date.now() - start)
+}
 let result: string[] = []
 const server = createServer(async (req, res) => {
   if (!req.url?.startsWith('/v1/messages')) return void res.writeHead(404).end()
@@ -24,10 +31,17 @@ const server = createServer(async (req, res) => {
   if (!body.stream) return void res.writeHead(400).end()
   const last = body.messages.at(-1).content
   const output = Array.isArray(last) && last.find((v: any) => v.type === 'tool_result')
+  mark(output ? 'tool received' : 'first request')
   if (output) {
     result.push(JSON.stringify(output.content))
-    respond(res, undefined, 'Probe received.')
-  } else respond(res, undefined, '', { name: 'Bash', input: { command } })
+    respond(res, undefined, lua ? 'Return a+b instead.' : 'Probe received.')
+  } else
+    respond(
+      res,
+      undefined,
+      '',
+      lua ? { name: 'Read', input: { file_path: fixture } } : { name: 'Bash', input: { command } },
+    )
 })
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
@@ -47,8 +61,9 @@ Object.assign(process.env, {
 const { Engine, detect } = await import('../src/engine')
 const d = await detect()
 const model = 'claude-sonnet-4-6',
-  prompt = 'Run the fixed compatibility probe.'
+  prompt = lua ? 'Debug add in sample.lua. Read it once and explain.' : 'Run the fixed compatibility probe.'
 try {
+  start = Date.now()
   const proc = spawn(
     d.path,
     [
@@ -56,7 +71,7 @@ try {
       '--model',
       model,
       '--allowedTools',
-      'Bash',
+      lua ? 'Read' : 'Bash',
       '--output-format',
       'stream-json',
       '--verbose',
@@ -71,15 +86,20 @@ try {
   const [code] = await once(proc, 'exit')
   assert.equal(code, 0)
   assert.equal(result.length, 1)
-  assert(raw.includes(JSON.stringify(command)))
+  mark('native exit')
+  if (!lua) assert(raw.includes(JSON.stringify(command)))
+  start = Date.now()
   const id = randomUUID()
   await new Promise<void>((resolve, reject) => {
     const engine = new Engine((e) => {
+      if (e.type !== 'delta') mark(e.type)
       if (e.type === 'approval')
         engine.approve(
           id,
           e.approval.requestId,
-          e.approval.tool === 'Bash' && e.approval.input.command === command,
+          lua
+            ? e.approval.tool === 'Read' && e.approval.input.file_path === fixture
+            : e.approval.tool === 'Bash' && e.approval.input.command === command,
         )
       if (e.type === 'end') {
         clearTimeout(timer)
@@ -99,10 +119,47 @@ try {
         .slice(0, 600),
     )
     assert(
-      r.includes('東京') && r.includes('python_exit=') && r.includes('git version') && r.includes('Orbit'),
+      lua
+        ? r.includes('return a-b')
+        : r.includes('東京') &&
+            r.includes('python_exit=') &&
+            r.includes('git version') &&
+            r.includes('Orbit'),
     )
   }
   assert.equal(result[0], result[1])
+  if (lua && process.argv[3]) {
+    const { _electron } = await import('playwright-core')
+    const user = join(root, 'userdata')
+    await mkdir(user)
+    await writeFile(
+      join(user, 'preferences.json'),
+      JSON.stringify({ roots: [cwd], cwd, selected: {}, interrupted: {}, theme: 'deep', model }),
+    )
+    const app = await _electron.launch({
+      executablePath: (await import('node:path')).resolve(process.argv[3]),
+      args: ['--user-data-dir=' + user],
+    })
+    try {
+      const w = await app.firstWindow()
+      await w.locator('.connected small').filter({ hasText: /2\.1/ }).waitFor()
+      const input = w.getByLabel('Prompt', { exact: true })
+      await input.fill(prompt)
+      await w.evaluate(() => {
+        window.base.onEvent((e) => console.log('event', e.type, Date.now()))
+      })
+      w.on('console', (msg) => {
+        if (msg.text().startsWith('event ')) mark(msg.text().split(' ')[1])
+      })
+      start = Date.now()
+      await input.press('Enter')
+      await w.locator('.prose').getByText('Return a+b instead.').waitFor({ timeout: 20000 })
+      mark('packaged rendered')
+      assert.equal(result[2], result[0])
+    } finally {
+      await app.close()
+    }
+  }
 } finally {
   server.closeAllConnections()
   server.close()

@@ -1,7 +1,7 @@
 {
   "name": "claudebase",
   "productName": "ClaudeBase",
-  "version": "2.0.0-rc.3",
+  "version": "2.0.0-rc.6",
   "type": "module",
   "private": true,
   "description": "An independent desktop workspace for Claude Code",
@@ -15,7 +15,8 @@
     "test": "tsx --test tests/*.test.ts",
     "package": "npm run build && node scripts/package.mjs",
     "pretest": "node scripts/supervisor.mjs",
-    "test:desktop": "tsx tests/desktop.ts"
+    "test:desktop": "tsx tests/desktop.ts",
+    "mcp:test": "node scripts/test-mcp.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.355",

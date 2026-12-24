@@ -32,6 +32,7 @@ export function validate(value: string) {
 export class PreviewBrowser {
   private view?: WebContentsView
   private rect: Bounds | null = null
+  private lastValidRect: Bounds | null = null
   private failed?: { url: string; message: string }
   private pending = ''
   private popup?: string
@@ -41,7 +42,24 @@ export class PreviewBrowser {
   bounds(b: Bounds | null) {
     if (b && ![b.x, b.y, b.width, b.height].every(Number.isFinite)) throw Error('Invalid bounds.')
     this.rect = b
+    if (b && b.width >= 50 && b.height >= 30) this.lastValidRect = b
     if (!this.view || this.window.isDestroyed()) return
+    const minimized = this.window.isMinimized()
+    if (minimized) {
+      if (this.failed || this.pending || !this.view.webContents.getURL()) {
+        this.view.setVisible(false)
+        return
+      }
+      const fallback = this.lastValidRect || { x: 0, y: 48, width: 900, height: 640 }
+      this.view.setBounds({
+        x: Math.round(Math.max(0, fallback.x)),
+        y: Math.round(Math.max(0, fallback.y)),
+        width: Math.floor(Math.max(50, fallback.width)),
+        height: Math.floor(Math.max(30, fallback.height)),
+      })
+      this.view.setVisible(true)
+      return
+    }
     const [w, h] = this.window.getContentSize()
     const zoom = this.window.webContents.getZoomFactor()
     if (b) b = { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom }
@@ -228,7 +246,9 @@ export class PreviewBrowser {
   }
   async control(input: PageAction, lease: string, check: () => void, full = false) {
     check()
-    if (!this.rect) throw Error('Browser is hidden or blocked. Bring it into view.')
+    const effectiveRect =
+      this.rect || (this.window.isMinimized() ? this.lastValidRect || { x: 0, y: 48, width: 900, height: 640 } : null)
+    if (!effectiveRect) throw Error('Browser is hidden or blocked. Bring it into view.')
     if (input.action === 'navigate') {
       await this.action('go', input.url)
       check()
@@ -312,6 +332,8 @@ export class PreviewBrowser {
         const { width, height } = this.view.getBounds()
         if (!(x >= 0 && y >= 0 && x < width && y < height)) throw Error('Control moved outside Browser.')
         const point = { x, y, button: 'left' as const, clickCount: 1 }
+        w.focus()
+        w.sendInputEvent({ type: 'mouseMove', x, y })
         w.sendInputEvent({ ...point, type: 'mouseDown' })
         w.sendInputEvent({ ...point, type: 'mouseUp' })
         return { dispatched: 'click' }

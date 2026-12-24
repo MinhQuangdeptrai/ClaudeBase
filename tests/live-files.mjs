@@ -93,7 +93,7 @@ try {
       JSON.stringify({ batches: count, secondsIdle: 3, reducedMotion: true, idle }, null, 2) + '\n',
     )
   await w.locator('.roots').getByText('Atlas').click()
-  await w.locator('.bar').getByText('Atlas').waitFor()
+  await w.locator('.bar').getByTitle('Atlas', { exact: true }).waitFor()
   await open()
   await w.locator('.file-tree:visible').waitFor()
   await write('inactive.txt', 'inactive')

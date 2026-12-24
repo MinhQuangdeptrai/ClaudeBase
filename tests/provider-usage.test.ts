@@ -1,5 +1,5 @@
 import test from 'node:test'
-import { agyTerminalArgs, type AgyRow } from '../src/agy'
+import { agyAcpArgs, agyConfiguration, agyTerminalArgs, validAgyPermission, type AgyRow } from '../src/agy'
 import assert from 'node:assert/strict'
 import { parseAntigravity, parseVilao, ProviderUsage, vilaoAccountKey } from '../src/provider-usage'
 
@@ -131,6 +131,41 @@ test('Antigravity native terminal receives only the exact supported model and ef
     '--conversation',
     'native',
   ])
+})
+
+test('Antigravity permission flags are scoped and mutually exclusive', () => {
+  const row: AgyRow = { id: 'local', cwd: 'test', state: 'done', native: 'native' }
+  assert.deepEqual(agyAcpArgs('default'), ['acp', '--stdio'])
+  assert.deepEqual(agyAcpArgs('auto'), ['acp', '--stdio'])
+  assert.deepEqual(agyAcpArgs('full-access'), ['acp', '--stdio', '--dangerously-skip-permissions'])
+  assert.deepEqual(agyTerminalArgs({ ...row, permissionMode: 'auto' }), [
+    '--conversation',
+    'native',
+    '--mode',
+    'auto',
+  ])
+  assert.deepEqual(agyTerminalArgs({ ...row, permissionMode: 'full-access' }), [
+    '--conversation',
+    'native',
+    '--dangerously-skip-permissions',
+  ])
+  assert.equal(validAgyPermission('bypassPermissions'), false)
+  assert.equal(validAgyPermission(['full-access']), false)
+})
+
+test('Auto comes only from the ACP mode selector', () => {
+  const auto = { value: 'auto', name: 'Auto' }
+  const standard = { value: 'default', name: 'Default' }
+  const mode = { id: 'mode', type: 'select', currentValue: 'default', options: [standard] }
+  assert.deepEqual(
+    agyConfiguration([mode, { ...mode, id: 'thought_level', options: [standard, auto] }]).permission?.options,
+    [standard],
+  )
+  assert.deepEqual(agyConfiguration([{ ...mode, options: [standard, auto] }]).permission?.options, [
+    standard,
+    auto,
+  ])
+  assert.equal(agyConfiguration([{ ...mode, currentValue: 'auto' }]).permission, undefined)
 })
 
 test('a workspace cannot route any other account credential into Vilao background refresh', () => {

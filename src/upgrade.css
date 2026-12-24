@@ -484,6 +484,40 @@
   flex: 1;
   min-width: 130px;
 }
+.sessionOwner {
+  flex: 0 0 auto;
+  min-height: 34px;
+}
+.ownerIssue,
+.composerIssue {
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ownerIssue {
+  flex: 1 0 100%;
+  border-left: 2px solid #f08a7e;
+  padding-left: 9px;
+}
+.ownerIssue button {
+  margin-left: 8px;
+}
+.composerIssue {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  margin-top: 6px;
+  background: var(--panel);
+  border-left: 2px solid #f08a7e;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.composerIssue p {
+  margin: 0;
+  flex: 1 1 calc(100% - 36px);
+}
 .runtimeNotice button,
 .cb-terminal .term-actions button[title='Keep Native CLI running'] {
   font-size: 12px;
@@ -504,4 +538,87 @@
 .panelmenu .controlToggle[aria-checked='true'] b,
 .status .panelAccess {
   color: var(--brand);
+}
+.trace.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.trace.live .dot.active {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+.trace .latest {
+  color: var(--dim);
+  font-weight: 400;
+}
+.queueBar {
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 12px;
+}
+.queueHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--sub);
+}
+.queueHead b {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.queueHead button,
+.queueBar li button {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--sub);
+}
+.queueHead button:hover,
+.queueBar li button:hover {
+  background: var(--over);
+  color: var(--text);
+}
+.queueBar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.queueBar li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.queueBar li small {
+  color: var(--dim);
+  flex: none;
+  width: 16px;
+}
+.queueBar li span {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+.queueBar li .icon {
+  padding: 2px;
+  width: 20px;
+  height: 20px;
+}
+.queueBar li .icon svg {
+  width: 12px;
+  height: 12px;
 }

@@ -7,6 +7,10 @@ export type Chat = {
   agyModel?: string
   agyEffort?: string
   agyConfig?: import('./agy').AgyConfiguration
+  agyMode?: import('./agy').AgyPermissionMode
+  swarmArmed?: boolean
+  swarmRequest?: import('./swarm').SwarmRequestState
+  swarmBoardRequest?: number
   acp?: string
   agyPermission?: import('./agy').AgyEvent
   transition?: string
@@ -22,6 +26,7 @@ export type Chat = {
   side?: boolean
   manager?: boolean
   queued?: string
+  queue?: string[]
   stamp?: number
   panelsOff?: boolean
   panel?: string
@@ -51,7 +56,9 @@ export type Chat = {
   photos: Photo[]
   staging: number
   quote?: { text: string; message: string }
-  sent?: { quote?: Chat['quote']; photos: Photo[]; draft: string; files: string[] }
+  sent?: DraftSubmission
+  issues?: Partial<Record<'composer' | 'attachment' | 'owner' | 'control' | 'approval' | 'swarm', string>>
+  nativeInput?: boolean
   files: string[]
   more?: boolean
   offset: number
@@ -66,6 +73,59 @@ export type Chat = {
   beat?: { name: string; failed?: boolean }
   confirmedUltra?: boolean
 }
+export type DraftSubmission = Pick<Chat, 'draft' | 'photos' | 'files' | 'quote' | 'contextOptions'> & {
+  entry: Entry
+}
+export function takeSubmission(c: Chat, entry: Entry): DraftSubmission {
+  const sent = {
+    entry,
+    draft: c.draft,
+    photos: c.photos,
+    files: c.files,
+    quote: c.quote,
+    contextOptions: c.contextOptions,
+  }
+  c.sent = sent
+  c.draft = ''
+  c.photos = []
+  c.files = []
+  c.quote = undefined
+  c.contextOptions = undefined
+  return sent
+}
+export function settleSubmission(c: Chat, status: 'done' | 'failed' | 'stopped') {
+  const sent = c.sent
+  c.sent = undefined
+  if (!sent || status === 'done') return sent
+
+  // Keep text typed during the turn and any newer attachments alongside the recovered submission.
+  const quote =
+    c.quote && sent.quote && c.quote.message !== sent.quote.message
+      ? sent.quote.text
+          .split('\n')
+          .map((line) => '> ' + line)
+          .join('\n')
+      : ''
+  c.draft = [quote, sent.draft, c.draft].filter(Boolean).join('\n\n')
+  c.quote ??= sent.quote
+  c.contextOptions ??= sent.contextOptions
+  c.files = [...new Set([...sent.files, ...c.files])]
+  c.photos = [...sent.photos, ...c.photos.filter((p) => !sent.photos.some((old) => old.id === p.id))]
+  sent.entry.pictures = undefined
+  sent.entry.failed = status === 'failed'
+  return sent
+}
+
+export const runtimeName = (runtime: Chat['runtime']) => (runtime === 'agy' ? 'Antigravity' : 'Claude Code')
+export function waitingForApproval(c: Chat) {
+  return c.approvals.length > 0 || !!c.agyPermission
+}
+export function chatOwnerState(c: Chat) {
+  if (c.status === 'stopping') return 'Stopping'
+  if (waitingForApproval(c)) return 'Permission required'
+  return c.turn ? 'Running' : 'Starting request'
+}
+
 export function chat(cwd: string, s?: Session): Chat {
   return {
     cwd,

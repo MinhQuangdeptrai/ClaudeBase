@@ -6,7 +6,7 @@ import { createPackage } from '@electron/asar'
 import { NtExecutable, NtExecutableResource } from 'pe-library'
 import { Data, Resource } from 'resedit'
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64.')
-const root = 'release/ClaudeBase-2.0-rc3',
+const root = 'release/ClaudeBase-2.0-rc6',
   resources = root + '/resources',
   stage = 'release/stage'
 const read = (p) => readFileSync(p, 'utf8')
@@ -35,8 +35,8 @@ for (const group of Resource.IconGroupEntry.fromEntries(res.entries))
     icons.icons.map((i) => i.data),
   )
 for (const v of Resource.VersionInfo.fromEntries(res.entries)) {
-  v.setFileVersion(2, 0, 0, 3, 1033)
-  v.setProductVersion(2, 0, 0, 3, 1033)
+  v.setFileVersion(2, 0, 0, 6, 1033)
+  v.setProductVersion(2, 0, 0, 6, 1033)
   v.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -69,10 +69,12 @@ writeFileSync(
 )
 await createPackage(stage, resources + '/app.asar')
 cpSync('LICENSE', root + '/ClaudeBase-LICENSE.txt')
-cpSync('docs/RELEASE-2.0-RC3.md', root + '/README.md')
+cpSync('docs/RELEASE-2.0-RC6.md', root + '/README.md')
 cpSync('docs', root + '/docs', { recursive: true })
 let notices =
   'ClaudeBase includes Electron (see LICENSE and LICENSES.chromium.html), the Anthropic Agent SDK client, and bundled UI libraries. Claude Code is installed separately. Development dependencies are also listed below.\n'
+notices +=
+  '\nAgyPet Minimal Orb artwork: CC0 1.0. AgyPet reference code: MIT. See docs/RELEASE-2.0-RC4.md and docs/AgyPet-LICENSE.txt.\n'
 for (const [path, item] of Object.entries(JSON.parse(read('package-lock.json')).packages)) {
   if (!path || !existsSync(path) || path.includes('claude-agent-sdk-')) continue
   notices += '\n\n' + path.split('node_modules/').pop() + ' ' + item.version + ' · ' + item.license + '\n'
@@ -90,7 +92,7 @@ if (!process.env.NO_ZIP)
       '--exclude=claude-pet',
       '-C',
       'release',
-      'ClaudeBase-2.0-rc3',
+      'ClaudeBase-2.0-rc6',
     ],
     { stdio: 'inherit' },
   )

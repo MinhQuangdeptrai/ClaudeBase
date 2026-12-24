@@ -1,4 +1,8 @@
 import { promptText } from './prompt-text'
+import type { AgyPermissionMode } from './agy'
+import { swarmComposerCommand } from './swarm'
+import { SwarmPanel, SwarmSwitch } from './SwarmView'
+import { AgyPet, useAgyPetPrefs } from './AgyPet'
 import { RuntimeSelector, ModelMark } from './RuntimeSelector'
 import { useMemo, lazy, Suspense } from 'react'
 import type { NativeLaunch } from './api'
@@ -50,7 +54,21 @@ import {
   Gauge,
   Zap,
 } from 'lucide-react'
-import { chat, receive, active, age, basename, failStart, type Chat } from './state'
+import {
+  chat,
+  receive,
+  active,
+  age,
+  basename,
+  failStart,
+  takeSubmission,
+  settleSubmission,
+  runtimeName,
+  waitingForApproval,
+  chatOwnerState,
+  type DraftSubmission,
+  type Chat,
+} from './state'
 import { FileMenu } from './Links'
 import { Context } from './Context'
 import { Settings } from './Settings'
@@ -58,7 +76,7 @@ import { Review, Stats } from './Review'
 import { Messages, Approve, CopyText } from './messages'
 import type { Prefs, Theme } from './api'
 import { useWorkspaceGit } from './liveGit'
-import type { Run, Session } from './shared'
+import type { Entry, Run, Session } from './shared'
 import './style.css'
 import './photos.css'
 import './panels.css'
@@ -82,6 +100,11 @@ const emptyRoots: string[] = []
 const cache = new Map<string, Chat>()
 const open = new Map<string, Chat>()
 const selections = new Map<string, Partial<Chat>>()
+const agyPermissionNames: Record<AgyPermissionMode, string> = {
+  default: 'Default',
+  auto: 'Auto',
+  'full-access': 'Full access',
+}
 const modeNames = {
   manual: 'CLI default',
   plan: 'Plan mode',
@@ -184,6 +207,7 @@ function App() {
       document.removeEventListener('visibilitychange', update)
     }
   }, [])
+  const agyPet = useAgyPetPrefs()
   const [showClawd, setShowClawd] = useState(() => localStorage.getItem('clawd.hidden') !== 'true')
   const [clawdAvailable, setClawdAvailable] = useState<boolean>()
   const [data, setData] = useState<Catalog>({ model: '', models: [], commands: [] })
@@ -194,6 +218,28 @@ function App() {
   const [dismissed, dismiss] = useState(false)
 
   const [, paint] = useReducer((x) => x + 1, 0)
+  function issue(x: Chat, field: keyof NonNullable<Chat['issues']>, message?: string) {
+    if (message) (x.issues ??= {})[field] = message
+    else if (x.issues) delete x.issues[field]
+    paint()
+  }
+  function finishDraft(x: Chat, status: 'done' | 'failed' | 'stopped', message?: string) {
+    const sent = settleSubmission(x, status)
+    if (!sent) return
+    if (status === 'done') {
+      for (const image of sent.photos) void api.removeImage(x.id, image.id).catch(() => {})
+      return
+    }
+    const retained =
+      sent.photos.length || sent.files.length || sent.quote
+        ? 'Draft and attachments retained.'
+        : 'Draft retained.'
+    issue(
+      x,
+      'composer',
+      (message || (status === 'stopped' ? 'Request stopped.' : 'Request failed.')) + ' ' + retained,
+    )
+  }
 
   const area = useRef<HTMLTextAreaElement>(null),
     scroll = useRef<HTMLDivElement>(null),
@@ -402,21 +448,43 @@ function App() {
     panels.max(false)
     panels.open(panel, arg)
     if (panel === 'Review') refresh()
-    const frame = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const visible =
-          document.querySelector('.toolpanel .paneltab.selected button[title]')?.getAttribute('title') ===
-          panel
-        void api.panelReady(token, visible && elected() === c)
-        showPanel(undefined)
-      }),
-    )
-    return () => cancelAnimationFrame(frame)
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      const visible =
+        document.querySelector('.toolpanel .paneltab.selected button[title]')?.getAttribute('title') === panel
+      void api.panelReady(token, visible && elected() === c)
+      showPanel(undefined)
+    }
+    // Chromium pauses requestAnimationFrame while minimized; fall back to a timer.
+    const timer = window.setTimeout(finish, 80)
+    const frame = requestAnimationFrame(() => requestAnimationFrame(finish))
+    return () => {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(frame)
+    }
   }, [requested])
   const current = useRef(cwd)
   current.current = cwd
 
-  const ownsTerminal = !!c && native.some((n) => n.chat === c)
+  const currentTerminal = native.find((n) => n.chat === c)
+  const blockingTerminal = !c?.manager ? native.find((n) => n.chat !== c && n.chat.cwd === cwd) : undefined
+  const ownsTerminal = !!currentTerminal
+  const terminalOwner = currentTerminal || blockingTerminal
+  const inputOwner = terminalOwner?.chat || (c && active(c) ? c : busy)
+  const boardBlock =
+    !c || c.runtime !== 'agy' || ownsTerminal
+      ? undefined
+      : inputOwner
+        ? runtimeName(inputOwner.runtime) +
+          ' · ' +
+          (terminalOwner
+            ? 'Native CLI owns the workspace.'
+            : 'Chat owns the workspace. ' + chatOwnerState(inputOwner) + '.')
+        : !c.agyId || c.loading
+          ? 'Wait for Antigravity to open this conversation.'
+          : undefined
   const isNative = !!c?.nativeView
   const terminalVisible = ownsTerminal && isNative
   const readOnly = ownsTerminal || isNative
@@ -424,7 +492,7 @@ function App() {
     if (!c) return
     c.nativeView = false
     c.nativeCommand = undefined
-    paint()
+    issue(c, 'owner')
     if (!ownsTerminal) requestAnimationFrame(() => area.current?.focus())
   }
   // ConPTY keeps its own event stream. Chat can only read saved CLI messages.
@@ -687,11 +755,13 @@ function App() {
     paint()
     // A view change must never enqueue a process or steal a session.
     if (ownsTerminal || c.loading || active(c) || busy || consoles.includes(cwd)) return
-    if (c.runtime === 'agy' && c.agyId) {
+    issue(c, 'owner')
+    c.nativeInput = false
+    if (c.runtime === 'agy') {
       const id = c.agyId
-      setNative((l) =>
-        l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch: { runtime: 'agy', id } }],
-      )
+      if (!id) return issue(c, 'owner', 'Open the Antigravity conversation before starting its Native CLI.')
+      const launch: NativeLaunch = { runtime: 'agy', id }
+      setNative((l) => (l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch }]))
       return
     }
     const launch: NativeLaunch = {
@@ -707,11 +777,31 @@ function App() {
       l.some((n) => n.chat.cwd === cwd) ? l : [...l, { chat: c, launch, command: c.nativeCommand }],
     )
   }
+  function swarmBoard() {
+    if (!c || c.runtime !== 'agy') return false
+    if (boardBlock) {
+      panels.open('Swarm Board')
+      return false
+    }
+    c.swarmBoardRequest = (c.swarmBoardRequest || 0) + 1
+    issue(c, 'swarm')
+    panels.choose('')
+    terminal()
+    return true
+  }
   async function exited(x: Chat, code: number, reason?: string) {
     x.nativeEnding = true
+    x.nativeInput = false
+    issue(
+      x,
+      'owner',
+      code !== 0
+        ? reason
+          ? clean(reason)
+          : runtimeName(x.runtime) + ' Native CLI exited with code ' + code + '.'
+        : undefined,
+    )
     await x.nativeRefresh
-    if (code !== 0)
-      error(reason ? clean(reason) : 'Native CLI exited · ' + code + '. Check the session before continuing.')
     try {
       const stamp = await api.stamp(x.cwd, x.id)
       if (stamp) {
@@ -731,11 +821,12 @@ function App() {
           x.confirmedUltra = previous
       }
     } catch (e) {
-      error(clean(e))
+      issue(x, 'owner', 'Could not reload the conversation. ' + clean(e))
     } finally {
       x.nativeEnding = false
       x.nativeView = false
       x.nativeCommand = undefined
+      x.swarmBoardRequest = undefined
       setNative((l) => l.filter((n) => n.chat !== x))
       refresh()
     }
@@ -846,6 +937,7 @@ function App() {
         const row = prefs.agy?.find((t) => t.link === x.id && t.cwd === x.cwd)
         x.agyModel = row?.model
         x.agyEffort = row?.effort
+        x.agyMode = row?.permissionMode
         const cfg = JSON.parse(link.settings)
         if (!x.manager && !x.mode && typeof cfg.mode === 'string' && Object.hasOwn(modeNames, cfg.mode)) {
           x.mode = cfg.mode as Run['mode']
@@ -863,6 +955,7 @@ function App() {
       if (!more) {
         releasePictures(x.entries)
         x.total = h.total
+        if (!active(x)) x.swarmRequest = h.swarmRequest
       }
       if (!more)
         x.confirmedUltra = h.entries.findLast((row) => row.kind === 'assistant' && !row.parent)?.ultra
@@ -947,7 +1040,7 @@ function App() {
   async function add(files: File[]) {
     if (!c || readOnly || !files.length || active(c)) return
     c.staging++
-    paint()
+    issue(c, 'attachment')
     try {
       for (const file of files) {
         try {
@@ -955,7 +1048,7 @@ function App() {
           if (cache.has(c.id)) c.photos.push(photo)
           else discard(c.id, photo)
         } catch (e) {
-          error(clean(e))
+          issue(c, 'attachment', (file.name || 'Pasted image') + ' · ' + clean(e))
         }
       }
     } finally {
@@ -965,6 +1058,7 @@ function App() {
   }
   function removePhoto(x: Chat, f: Photo) {
     x.photos = x.photos.filter((i) => i.id !== f.id)
+    issue(x, 'attachment')
     discard(x.id, f)
     setView('')
     previewImage(undefined)
@@ -1036,7 +1130,13 @@ function App() {
         }
       }, 2400)
   }
-  async function changeRuntime(x: Chat, next: 'agy' | 'claude', model?: string, effort?: string) {
+  async function changeRuntime(
+    x: Chat,
+    next: 'agy' | 'claude',
+    model?: string,
+    effort?: string,
+    permissionMode?: AgyPermissionMode,
+  ) {
     if (x.loading) return
     if (active(x)) {
       x.pendingRuntime = next
@@ -1046,6 +1146,7 @@ function App() {
     }
     setView('')
     x.loading = true
+    issue(x, 'control')
     const old = x.runtime || 'claude'
     const previous = x.agyConfig
     progress(x, 'Preparing context…')
@@ -1054,7 +1155,10 @@ function App() {
       x.agyId = handle
       if (next === 'agy') {
         x.acp = crypto.randomUUID()
-        progress(x, model || effort ? 'Confirming native settings…' : 'Restoring native session…')
+        progress(
+          x,
+          model || effort || permissionMode ? 'Confirming native settings…' : 'Restoring native session…',
+        )
         const result = await api.agyRun({
           id: handle,
           link: x.id,
@@ -1063,11 +1167,14 @@ function App() {
           configure: true,
           model: model || x.agyModel,
           effort,
+          ...(permissionMode && { permissionMode }),
         })
         x.agyModel = result.model
         x.agyEffort = result.effort
+        x.agyMode = result.permissionMode
       }
       x.runtime = next
+      if (next === 'claude') x.swarmArmed = false
       progress(x, next === 'agy' ? 'Ready' : 'Claude Code · resumes on send')
       if (next === 'claude')
         setTimeout(() => {
@@ -1084,7 +1191,7 @@ function App() {
         x.agyModel = undefined
         x.agyEffort = undefined
       }
-      error(clean(e))
+      issue(x, 'control', clean(e))
     } finally {
       x.loading = false
       x.acp = undefined
@@ -1100,7 +1207,8 @@ function App() {
       api.onAgy((e) => {
         const x = [...cache.values()].find((t) => t.agyId === e.id && t.acp === e.execution)
         if (!x) return
-        if (e.type === 'configuration') x.agyConfig = e.configuration
+        if (e.type === 'configuration' && e.configuration)
+          x.agyConfig = { ...e.configuration, swarm: e.configuration.swarm ?? x.agyConfig?.swarm }
         if (!active(x)) {
           paint()
           return
@@ -1111,7 +1219,10 @@ function App() {
           x.saved = true
           x.transition = undefined
         }
-        if (e.type === 'permission') x.agyPermission = e
+        if (e.type === 'permission') {
+          x.agyPermission = e
+          issue(x, 'approval')
+        }
         if (e.type === 'model') x.agyModel = e.text
         if (e.type === 'assistant') {
           x.partial += e.text
@@ -1149,26 +1260,20 @@ function App() {
   async function respondAgy(x: Chat, yes: boolean) {
     if (!x.acp || !x.agyId || !x.agyPermission?.key) return
     const pending = x.agyPermission
+    issue(x, 'approval')
     try {
       await api.agyApprove(x.agyId, x.acp, x.agyPermission.key, yes)
       if (pending === x.agyPermission) x.agyPermission = undefined
     } catch (e) {
-      error(clean(e))
+      if (pending === x.agyPermission) issue(x, 'approval', clean(e))
     }
     paint()
   }
-  async function sendAgy(
-    x: Chat,
-    prompt: string,
-    before: string,
-    files: string[],
-    photos: Chat['photos'],
-    quote: Chat['quote'],
-    contextOptions?: Chat['contextOptions'],
-  ) {
+  async function sendAgy(x: Chat, prompt: string, submission: DraftSubmission, swarm = false) {
     x.acp = crypto.randomUUID()
     x.claudeNative ??= x.saved
     progress(x, 'Transferring relevant updates…')
+    let failure: string | undefined
     try {
       const result = await api.agyRun({
         cwd: x.cwd,
@@ -1176,10 +1281,11 @@ function App() {
         execution: x.acp,
         link: x.id,
         prompt: prompt || 'See attached images.',
-        contextOptions,
+        contextOptions: submission.contextOptions,
         model: x.agyModel,
         effort: x.agyEffort,
-        imageIds: photos.map((f) => f.id),
+        imageIds: submission.photos.map((f) => f.id),
+        ...(swarm && { swarm: true as const }),
       })
       x.agyModel = result.model
       x.status = result.state === 'done' ? 'done' : 'stopped'
@@ -1187,7 +1293,9 @@ function App() {
         x.entries.push({ kind: 'notice', text: 'Antigravity interrupted. Check partial changes.' })
     } catch (e) {
       x.status = 'failed'
-      x.entries.push({ kind: 'error', runtime: 'agy', text: clean(e) })
+      failure = clean(e)
+      x.entries.push({ kind: 'error', runtime: 'agy', text: failure })
+      if (swarm) issue(x, 'swarm', failure)
     } finally {
       if (x.partial)
         x.entries.push({
@@ -1199,22 +1307,15 @@ function App() {
         })
       x.partial = ''
       for (const row of x.entries) if (row.buffered) delete row.buffered
-      const user = x.entries.findLast((e) => e.kind === 'user')
-      if (user)
-        user.end = { status: x.status === 'done' ? 'done' : x.status === 'stopped' ? 'stopped' : 'failed' }
-      if (x.status === 'done') photos.forEach((f) => void api.removeImage(x.id, f.id))
-      else {
-        x.contextOptions ??= contextOptions
-        x.photos = photos
-        x.files = files
-        x.draft ||= before
-        x.quote ??= quote
-      }
+      const outcome = x.status === 'done' ? 'done' : x.status === 'stopped' ? 'stopped' : 'failed'
+      submission.entry.end = { status: outcome }
+      finishDraft(x, outcome, failure)
       x.turn = undefined
+      if (swarm) x.swarmRequest = x.status === 'done' ? 'done' : x.status === 'stopped' ? 'stopped' : 'failed'
       x.acp = undefined
       x.agyPermission = undefined
       x.transition = undefined
-      x.sent = undefined
+      issue(x, 'approval')
       refresh()
       paint()
       if (x.pendingRuntime) {
@@ -1222,38 +1323,97 @@ function App() {
         x.pendingRuntime = undefined
         if (x.waitForSwitch) void changeRuntime(x, next)
         x.waitForSwitch = false
+      } else if (x.queue?.length) {
+        if (outcome === 'done') {
+          const next = x.queue.shift()!
+          audit(x.id, 'dispatched')
+          queueMicrotask(() => {
+            if (!active(x) && x.runtime === 'agy') {
+              x.draft = next
+              paint()
+              if (c === x) void send()
+            } else {
+              x.queue = [next, ...(x.queue || [])]
+              paint()
+            }
+          })
+        } else if (!x.issues?.composer) {
+          issue(x, 'composer', 'Prompt queue paused because the preceding turn did not complete.')
+        }
       }
     }
   }
   async function send() {
     const x = c
-    if (readOnly) return error('Switch to the session owner to send a message.')
+    if (!x) return
+    const swarmCommand = x?.runtime === 'agy' ? swarmComposerCommand(x.draft) : undefined
+    if (swarmCommand?.kind === 'board') {
+      if (swarmBoard()) x.draft = ''
+      return
+    }
+    if (readOnly) return issue(x, 'owner', 'Switch to the input owner to send this draft.')
     if (x && btw && secondary) {
       panels.open('Side Chat')
       const question = x.draft.trim().slice(4).trim()
       if (question && active(secondary))
-        return error('Side Chat is running. Your question is still in the composer.')
+        return issue(x, 'composer', 'Side Chat is running. Your question is still in the composer.')
       x.draft = ''
       paint()
       if (question) sendSide(question)
       requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.sideChat textarea')?.focus())
       return
     }
-    if ((x && active(x)) || busy || (consoles.includes(cwd) && !x?.manager))
-      return error('Session or workspace busy. Your draft is preserved.')
+    if (x && active(x)) {
+      if (
+        !x.manager &&
+        !x.side &&
+        !x.loading &&
+        !x.staging &&
+        x.draft.trim() &&
+        !x.photos.length &&
+        !(consoles.includes(cwd))
+      ) {
+        x.queue ??= []
+        if (x.queue.length >= 10) return issue(x, 'composer', 'Queue is full (max 10 prompts).')
+        x.queue.push(x.draft.trim())
+        x.draft = ''
+        issue(x, 'composer')
+        audit(x.id, 'queued')
+        paint()
+        return
+      }
+      return issue(x, 'composer', 'The current owner is shown above. Your draft is retained.')
+    }
+    if (busy || (consoles.includes(cwd) && !x?.manager))
+      return issue(x, 'composer', 'The current owner is shown above. Your draft is retained.')
     if (!x || x.staging || x.loading || (!x.draft.trim() && (!x.photos.length || x.quote)))
-      return error('Wait for loading to finish and enter a message.')
+      return issue(x, 'composer', 'Wait for loading to finish and enter a message.')
     if (enabled) allowPanels(x.id)
-    const quote = x.quote
-    const prompt = promptText(x)
-    const contextOptions = x.contextOptions
-    x.contextOptions = undefined
-    const before = x.draft,
-      files = x.files,
-      photos = x.photos
-    if (photos.length) x.sent = { photos, draft: before, files, quote }
-    x.quote = undefined
-    x.photos = []
+    const swarm = x.runtime === 'agy' && (swarmCommand?.kind === 'task' || !!x.swarmArmed)
+    if (swarm && x.agyConfig?.swarm !== true)
+      return issue(
+        x,
+        'composer',
+        'Antigravity has not advertised /swarm for this session. Your draft is retained.',
+      )
+    if (swarm && !x.draft.trim()) return issue(x, 'composer', 'Enter a task for Antigravity Swarm.')
+    issue(x, 'composer')
+    issue(x, 'attachment')
+    issue(x, 'owner')
+    if (swarm) issue(x, 'swarm')
+    const prompt = promptText(swarmCommand?.kind === 'task' ? { ...x, draft: swarmCommand.task } : x)
+    if (swarm) {
+      x.swarmArmed = false
+      x.swarmRequest = 'running'
+    }
+    const entry: Entry = {
+      kind: 'user',
+      runtime: x.runtime || 'claude',
+      text: prompt,
+      at: Date.now(),
+      pictures: x.photos.map(({ name, thumb, url }) => ({ name, thumb, url })),
+    }
+    const submission = takeSubmission(x, entry)
     x.timing = { start: performance.now() }
     x.lastEvent = Date.now()
     x.plain = []
@@ -1269,20 +1429,12 @@ function App() {
     x.review = undefined
     x.info = undefined
     x.usage = undefined
-    x.draft = ''
-    x.files = []
-    x.entries.push({
-      kind: 'user',
-      runtime: x.runtime || 'claude',
-      text: prompt,
-      at: Date.now(),
-      pictures: photos.map(({ name, thumb, url }) => ({ name, thumb, url })),
-    })
+    x.entries.push(entry)
     follow.current = true
     query('')
     setView('')
     paint()
-    if (x.runtime === 'agy') return sendAgy(x, prompt, before, files, photos, quote, contextOptions)
+    if (x.runtime === 'agy') return sendAgy(x, prompt, submission, swarm)
     if (x.agyId && x.entries.some((e) => e.runtime === 'agy')) progress(x, 'Preparing context…')
     try {
       await api.run({
@@ -1290,8 +1442,8 @@ function App() {
         id: x.id,
         resume: x.saved,
         prompt,
-        contextOptions,
-        imageIds: photos.map((f) => f.id),
+        contextOptions: submission.contextOptions,
+        imageIds: submission.photos.map((f) => f.id),
         model: x.model,
         manager: x.manager,
         effort: selectedEffort,
@@ -1302,31 +1454,43 @@ function App() {
       })
     } catch (e) {
       x.transition = undefined
-      x.contextOptions ??= contextOptions
-      x.entries.pop()
-      x.sent = undefined
-      x.photos = photos
-      x.draft = before
-      x.files = files
-      x.quote = quote
+      x.entries = x.entries.filter((row) => row !== entry)
       const dropped = failStart(x, audit)
-      error(clean(e) + (dropped ? ' Queued follow-up cancelled.' : ''))
+      finishDraft(x, 'failed', clean(e) + (dropped ? ' Queued follow-up cancelled.' : ''))
       paint()
     }
   }
-  function stop() {
-    if (c && active(c)) {
-      c.status = 'stopping'
-      paint()
-      if (c.acp && c.agyId) void api.agyStop(c.agyId, c.acp)
-      else void api.stop(c.id)
+  async function stop() {
+    const x = c
+    if (!x || x.status !== 'running') return
+    x.status = 'stopping'
+    issue(x, 'owner')
+    try {
+      if (x.runtime === 'agy' && x.acp && x.agyId) await api.agyStop(x.agyId, x.acp)
+      else if (x.runtime !== 'agy') await api.stop(x.id)
+    } catch (e) {
+      if (x.status === 'stopping') {
+        x.status = 'running'
+        issue(x, 'owner', clean(e))
+      }
     }
   }
   async function settings(theme: Theme, model: string) {
-    if (c) c.model = model
-    await api.settings(theme, model)
-    setP({ ...p!, theme, model })
-    setView('')
+    const x = c
+    try {
+      await api.settings(theme, model)
+      if (x) {
+        x.model = model
+        issue(x, 'control')
+      }
+      setP({ ...p!, theme, model })
+      setView('')
+    } catch (e) {
+      if (x) {
+        issue(x, 'control', clean(e))
+        setView('')
+      } else error(clean(e))
+    }
   }
   useEffect(() => {
     const oops = (e: PromiseRejectionEvent) => {
@@ -1357,6 +1521,7 @@ function App() {
         audit(x.id, 'lookup requested')
       if (e.type === 'init' && x.manager) localStorage.setItem('manager.saved', x.id)
       if (e.type === 'end') {
+        finishDraft(x, e.status, e.error ? clean(e.error) : undefined)
         if (x.pendingRuntime) {
           const next = x.pendingRuntime
           x.pendingRuntime = undefined
@@ -1380,32 +1545,19 @@ function App() {
             void deliver(x, queued)
           } else {
             audit(x.id, 'queue cancelled')
-            error('Follow-up cancelled because the preceding turn did not complete.')
+            if (!x.issues?.composer)
+              issue(x, 'composer', 'Follow-up cancelled because the preceding turn did not complete.')
+          }
+        } else if (x.queue?.length) {
+          if (e.status === 'done') {
+            const next = x.queue.shift()!
+            audit(x.id, 'dispatched')
+            void deliver(x, next)
+          } else if (!x.issues?.composer) {
+            issue(x, 'composer', 'Prompt queue paused because the preceding turn did not complete.')
           }
         }
 
-        if (x.sent) {
-          if (e.status === 'done') x.sent.photos.forEach((f) => void api.removeImage(x.id, f.id))
-          else {
-            const input = x.entries.findLast((row) => row.kind === 'user')
-            if (input) {
-              input.pictures = undefined
-              input.failed = true
-            }
-            x.photos = x.sent.photos
-            if (!x.draft) {
-              x.draft = x.sent.draft
-              x.files = x.sent.files
-              x.quote ??= x.sent.quote
-            }
-            if (e.status === 'failed')
-              x.entries.push({
-                kind: 'notice',
-                text: 'Images kept for retry. Verify that the selected model and gateway accept image input, or remove the images.',
-              })
-          }
-          x.sent = undefined
-        }
         refresh()
         if (x === elected() && !x.nativeView) requestAnimationFrame(() => area.current?.focus())
       }
@@ -1461,6 +1613,19 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
+      if (
+        c?.runtime === 'agy' &&
+        !view &&
+        !agy.active &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyS' || e.key.toLowerCase() === 's')
+      ) {
+        e.preventDefault()
+        if (!e.repeat) swarmBoard()
+        return
+      }
       if (agy.active && e.key === 'Escape') {
         setView('')
         return
@@ -1577,10 +1742,97 @@ function App() {
       ))}
     </>
   )
+  const agyAutoAvailable = !!c?.agyConfig?.permission?.options.some((o) => o.value === 'auto')
+  const agyPermissionLabel =
+    c?.agyMode === 'auto' && !agyAutoAvailable
+      ? 'Auto unavailable'
+      : agyPermissionNames[c?.agyMode ?? 'default']
   const composer = c && (
     <>
-      <div className="compose">
-        {showClawd && c.runtime !== 'agy' && <Clawd key={c.id} chat={c} onAvailable={setClawdAvailable} />}
+      {!!c.queue?.length && (
+        <div className="queueBar" aria-label="Queued prompts">
+          <div className="queueHead">
+            <b>Queued ({c.queue.length})</b>
+            <span className="spacer" />
+            {!active(c) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = c.queue?.shift()
+                  if (!next) return
+                  c.draft = next
+                  paint()
+                  void send()
+                }}
+              >
+                Run next
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                c.queue = []
+                paint()
+              }}
+            >
+              Clear
+            </button>
+          </div>
+          <ul>
+            {c.queue.map((item, idx) => (
+              <li key={idx + ':' + item.slice(0, 24)}>
+                <small>{idx + 1}.</small>
+                <span className="truncate" title={item}>
+                  {item}
+                </span>
+                <button
+                  type="button"
+                  title="Edit queued prompt"
+                  onClick={() => {
+                    c.queue?.splice(idx, 1)
+                    c.draft = c.draft ? c.draft + '\n' + item : item
+                    paint()
+                    area.current?.focus()
+                  }}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="icon"
+                  title="Remove queued prompt"
+                  aria-label="Remove queued prompt"
+                  onClick={() => {
+                    c.queue?.splice(idx, 1)
+                    paint()
+                  }}
+                >
+                  <X />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div
+        className="compose"
+        style={
+          c.runtime === 'agy' && agyPet.value.enabled && agyPet.value.skin
+            ? { marginTop: Math.max(42, agyPet.value.size - 8) }
+            : undefined
+        }
+      >
+        {c.runtime === 'agy' ? (
+          <AgyPet
+            key={c.id}
+            chat={c}
+            prefs={agyPet.value}
+            motion={!low && visible && view !== 'Settings' && !(panels.wide && panels.active)}
+            board={swarmBoard}
+          />
+        ) : (
+          showClawd && <Clawd key={c.id} chat={c} onAvailable={setClawdAvailable} />
+        )}
         <input
           ref={picker}
           hidden
@@ -1779,12 +2031,24 @@ function App() {
               ? c.agyConfig?.effort?.options.find((o) => o.value === c.agyEffort)?.name || 'Effort'
               : selectedEffort || 'Effort'}
             {c.runtime !== 'agy' && c.ultracode ? ' · Ultra' : ''}
+            {c.runtime === 'agy' && (c.swarmArmed || c.swarmRequest === 'running') && (
+              <span className="agy-swarm-indicator">{c.swarmArmed ? 'Swarm armed' : 'Swarm request'}</span>
+            )}
             <ChevronDown />
           </button>
-          {active(c) && !btw ? (
+          {active(c) && !btw && !(c.draft.trim() && !c.manager && !c.side && !c.photos.length) ? (
             <button className="send" title="Stop turn (Esc)" onClick={stop}>
               <Square fill="currentColor" />
             </button>
+          ) : active(c) && !btw ? (
+            <>
+              <button className="send" title="Queue prompt (Enter)" onClick={send}>
+                <ArrowUp />
+              </button>
+              <button className="send" title="Stop turn (Esc)" onClick={stop}>
+                <Square fill="currentColor" />
+              </button>
+            </>
           ) : (
             <button
               className="send"
@@ -1803,9 +2067,38 @@ function App() {
           )}
         </footer>
       </div>
+      {(c.issues?.composer || c.issues?.attachment || c.issues?.control) && (
+        <div className="composerIssue" role="alert">
+          {(['composer', 'attachment', 'control'] as const).map(
+            (key) => c.issues?.[key] && <p key={key}>{c.issues[key]}</p>,
+          )}
+          <button
+            className="icon"
+            aria-label="Dismiss composer messages"
+            onClick={() => {
+              issue(c, 'composer')
+              issue(c, 'attachment')
+              issue(c, 'control')
+            }}
+          >
+            <X />
+          </button>
+        </div>
+      )}
       <div className="composerMeta">
         {c.runtime === 'agy' ? (
-          <small>Antigravity · Default</small>
+          <button
+            className={c.agyMode === 'full-access' ? 'dangerMode' : ''}
+            data-trigger
+            title="Antigravity permission mode"
+            aria-expanded={view === 'Permissions'}
+            disabled={active(c) || c.loading}
+            onClick={() => toggle('Permissions')}
+          >
+            <ShieldCheck />
+            {agyPermissionLabel}
+            <ChevronDown />
+          </button>
         ) : (
           <button
             className={label === 'bypassPermissions' ? 'dangerMode' : ''}
@@ -1878,7 +2171,38 @@ function App() {
             ) : (
               <Models data={data} model={c.model ?? p.model} pick={(id) => settings(p.theme, id)} />
             ))}
-          {view === 'Permissions' && (
+          {view === 'Permissions' && c.runtime === 'agy' && (
+            <>
+              <p>Antigravity · This conversation</p>
+              {(['default', 'auto', 'full-access'] as const).map((permission) => (
+                <button
+                  key={permission}
+                  className="option"
+                  disabled={permission === 'auto' && !agyAutoAvailable}
+                  aria-pressed={
+                    (c.agyMode ?? 'default') === permission && (permission !== 'auto' || agyAutoAvailable)
+                  }
+                  onClick={() => void changeRuntime(c, 'agy', undefined, undefined, permission)}
+                >
+                  <b>
+                    {agyPermissionNames[permission]}
+                    {(c.agyMode ?? 'default') === permission &&
+                      (permission !== 'auto' || agyAutoAvailable) && <Check />}
+                  </b>
+                  <small>
+                    {permission === 'default'
+                      ? 'Antigravity asks for approval when its rules require it.'
+                      : permission === 'full-access'
+                        ? 'Antigravity auto-approves tool requests. Use only in projects you trust.'
+                        : agyAutoAvailable
+                          ? 'Use Antigravity’s native Auto mode.'
+                          : 'Unavailable in this Antigravity session. Auto requires an OS terminal sandbox and native rollout.'}
+                  </small>
+                </button>
+              ))}
+            </>
+          )}
+          {view === 'Permissions' && c.runtime !== 'agy' && (
             <>
               <p>Applies to your next turn. Existing rules and hooks still apply.</p>
               {Object.entries(modeNames)
@@ -1913,15 +2237,24 @@ function App() {
             </>
           )}
           {view === 'Effort' && c.runtime === 'agy' && (
-            <EffortSlider
-              steps={c.agyConfig?.effort?.options || []}
-              value={c.agyEffort || c.agyConfig?.effort?.currentValue || ''}
-              disabled={c.loading}
-              fallback="Antigravity did not report adjustable effort for this model."
-              apply={(effort) => {
-                if (effort !== c.agyEffort) void changeRuntime(c, 'agy', undefined, effort)
-              }}
-            />
+            <>
+              <EffortSlider
+                steps={c.agyConfig?.effort?.options || []}
+                value={c.agyEffort || c.agyConfig?.effort?.currentValue || ''}
+                disabled={c.loading}
+                fallback="Antigravity did not report adjustable effort for this model."
+                apply={(effort) => {
+                  if (effort !== c.agyEffort) void changeRuntime(c, 'agy', undefined, effort)
+                }}
+              />
+              <SwarmSwitch
+                chat={c}
+                toggle={() => {
+                  c.swarmArmed = !c.swarmArmed
+                  paint()
+                }}
+              />
+            </>
           )}
           {view === 'Effort' && c.runtime !== 'agy' && (
             <Efforts
@@ -1962,7 +2295,7 @@ function App() {
           if (!c || readOnly || view || !e.clipboardData.files.length) return
           e.preventDefault()
           if (active(c)) {
-            error('Wait for the turn to finish before attaching images.')
+            issue(c, 'attachment', 'Wait for the turn to finish before attaching images.')
             return
           }
           void add(Array.from(e.clipboardData.files))
@@ -1981,7 +2314,7 @@ function App() {
           setDrag(false)
           if (!e.dataTransfer.files.length) return
           if (c && !readOnly && !view && !active(c)) void add(Array.from(e.dataTransfer.files))
-          else error('Open an idle conversation to add images.')
+          else if (c) issue(c, 'owner', 'Open the Chat composer to add images.')
         }}
       >
         {cwd && (
@@ -2201,52 +2534,85 @@ function App() {
                   )}
                 </>
               )}
+              {c && (
+                <div className="runtimeNotice sessionOwner">
+                  <strong>
+                    {runtimeName(inputOwner ? inputOwner.runtime : c.runtime)} ·{' '}
+                    {terminalOwner ? 'Native CLI' : 'Chat'}
+                  </strong>
+                  <span role="status">
+                    {terminalOwner
+                      ? terminalOwner.chat.nativeEnding
+                        ? 'Releasing session'
+                        : terminalOwner.chat.nativeInput
+                          ? 'Native CLI owns input'
+                          : 'Starting Native CLI'
+                      : inputOwner
+                        ? chatOwnerState(inputOwner)
+                        : c.loading
+                          ? 'Loading conversation'
+                          : c.issues?.owner
+                            ? 'Chat available'
+                            : 'Chat ready to send'}
+                    {inputOwner && inputOwner !== c
+                      ? ' · Another conversation owns this workspace'
+                      : readOnly && !terminalVisible
+                        ? isNative
+                          ? ' · Native view is read-only'
+                          : ' · Chat is read-only'
+                        : ''}
+                  </span>
+                  {inputOwner && inputOwner !== c ? (
+                    <button
+                      onClick={() => {
+                        inputOwner.nativeView = !!terminalOwner
+                        select(inputOwner)
+                      }}
+                    >
+                      View owner
+                    </button>
+                  ) : ownsTerminal && !isNative ? (
+                    <button onClick={terminal}>Return to Native CLI</button>
+                  ) : isNative && !ownsTerminal ? (
+                    <>
+                      <button onClick={chatView}>
+                        {waitingForApproval(c) ? 'Review in Chat' : 'Back to Chat'}
+                      </button>
+                      {active(c) ? (
+                        <button disabled={c.status === 'stopping'} onClick={() => void stop()}>
+                          Stop {runtimeName(c.runtime)}
+                        </button>
+                      ) : (
+                        !c.loading && <button onClick={terminal}>Start interactive CLI</button>
+                      )}
+                    </>
+                  ) : null}
+                  {c.issues?.owner && (
+                    <div className="ownerIssue" role="alert">
+                      {c.issues.owner}
+                      <button onClick={() => issue(c, 'owner')}>Dismiss</button>
+                    </div>
+                  )}
+                </div>
+              )}
               {native.map((n) => (
                 <Suspense key={n.chat.id} fallback={null}>
                   <NativeView
                     cwd={n.chat.cwd}
                     native={n.launch}
                     command={n.command}
+                    swarmBoardRequest={n.chat.swarmBoardRequest}
                     visible={!agy.active && n.chat === c && isNative}
                     onChat={chatView}
+                    onInputReady={() => {
+                      n.chat.nativeInput = true
+                      paint()
+                    }}
                     onClose={() => {}}
                     onExit={(code, msg) => void exited(n.chat, code, msg)}
                   />
                 </Suspense>
               ))}
-              {c && readOnly && !terminalVisible && (
-                <div className="runtimeNotice">
-                  <strong>{isNative ? 'Native CLI' : 'Chat'} · Read-only</strong>
-                  <span>
-                    {ownsTerminal
-                      ? 'Native CLI owns input · Saved transcript'
-                      : active(c)
-                        ? 'Chat owns input · ' +
-                          (c.approvals.length
-                            ? 'Permission required'
-                            : c.status === 'stopping'
-                              ? 'Stopping'
-                              : 'Live SDK events')
-                        : busy || consoles.includes(cwd)
-                          ? 'Workspace in use'
-                          : c.loading
-                            ? 'Loading transcript'
-                            : 'Chat transcript · No terminal running'}
-                  </span>
-                  {!ownsTerminal && (
-                    <button onClick={chatView}>
-                      {c.approvals.length ? 'Review in Chat' : 'Back to Chat'}
-                    </button>
-                  )}
-                  {ownsTerminal ? (
-                    <button onClick={terminal}>Return to Native CLI</button>
-                  ) : (
-                    !busy &&
-                    !c.loading &&
-                    !consoles.includes(cwd) && <button onClick={terminal}>Start interactive CLI</button>
-                  )}
-                </div>
-              )}
               {terminalVisible ? null : c?.manager && dashboard ? (
                 <div className="dock">
                   {c.approvals[0] && <Approve a={c.approvals[0]} id={c.id} key={c.approvals[0].requestId} />}
@@ -2413,6 +2779,11 @@ function App() {
                             <pre>{c.agyPermission.text}</pre>
                             <button onClick={() => respondAgy(c, false)}>Deny</button>
                             <button onClick={() => respondAgy(c, true)}>Allow once</button>
+                            {c.issues?.approval && (
+                              <p className="ownerIssue" role="alert">
+                                {c.issues.approval}
+                              </p>
+                            )}
                           </div>
                         )}
                         {composer}
@@ -2420,14 +2791,6 @@ function App() {
                     )}
                   </>
                 )
-              )}
-              {!readOnly && !c?.manager && consoles.includes(cwd) && (
-                <small className="busy">Another Native CLI owns this workspace.</small>
-              )}
-              {busy && busy !== c && (
-                <button className="busy" onClick={() => select(busy)}>
-                  View running turn in this project <ArrowUpRight />
-                </button>
               )}
             </div>
             {cwd && (
@@ -2437,6 +2800,16 @@ function App() {
                   !enabled && (!c || c.manager || c.runtime === 'agy' || readOnly || mode === 'plan')
                     ? undefined
                     : toggleAccess
+                }
+                swarm={
+                  c?.runtime === 'agy' && (
+                    <SwarmPanel
+                      chat={c}
+                      blocked={boardBlock}
+                      open={swarmBoard}
+                      stop={c.swarmRequest === 'running' && active(c) ? stop : undefined}
+                    />
+                  )
                 }
                 sideChat={
                   secondary && (
@@ -2625,12 +2998,13 @@ function App() {
         {(view === 'Settings' || view === 'Usage Center') && (
           <Settings
             provider={provider}
+            agyPet={agyPet}
             initialPage={view === 'Usage Center' ? 'Usage Center' : 'General'}
             prefs={p}
             c={c}
             version={info?.version}
             gateway={data.gateway || info?.gateway}
-            permission={modeNames[label as Run['mode']] || label}
+            permission={c?.runtime === 'agy' ? agyPermissionLabel : modeNames[label as Run['mode']] || label}
             model={availableModel}
             fallbackModels={!c && <Models data={data} model={p.model} pick={(id) => settings(p.theme, id)} />}
             terminal={terminal}

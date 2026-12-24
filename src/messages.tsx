@@ -457,20 +457,23 @@ function TurnRows({
   const trace = (e: Entry) =>
     e !== first && !reply(e) && e.kind !== 'error' && (e.kind !== 'notice' || e.progress === true)
   const activity = !!agents?.length || rows.some(trace)
-  const collapsible = (!!end || first.archived) && activity
+  const toolCount = rows.filter((e) => e.kind === 'tool').length
+  const latestTool = rows.findLast((e) => e.kind === 'tool')
+  const collapsible = (!!end || first.archived || (running && rows.some(trace))) && activity
   const folded = collapsible && !expanded
   const errors = rows.filter((e) => e.kind === 'result' && e.failed).length
   const lastReply = rows.findLast(reply)
   const duration = end?.duration == null ? '' : elapsed(end.duration)
   const status = end?.status === 'done' ? 'Complete' : end?.status === 'failed' ? 'Failed' : 'Stopped'
   const footer = end ? [status, !activity && duration].filter(Boolean).join(' · ') : undefined
+  const stepLabel = toolCount ? `${toolCount} ${toolCount === 1 ? 'step' : 'steps'}` : ''
   const title = !end
-    ? 'Activity'
+    ? running
+      ? ['Working', stepLabel || '1 step'].join(' · ')
+      : 'Activity'
     : end.status === 'done'
-      ? duration
-        ? 'Worked for ' + duration
-        : 'Activity'
-      : [status, duration].filter(Boolean).join(' · ')
+      ? [duration ? 'Worked for ' + duration : 'Activity', stepLabel].filter(Boolean).join(' · ')
+      : [status, duration, stepLabel].filter(Boolean).join(' · ')
   return (
     <>
       {rows.map((e, i) => (
@@ -487,7 +490,7 @@ function TurnRows({
           )}
           {i === 0 && collapsible && (
             <button
-              className="trace"
+              className={'trace' + (!end && running ? ' live' : '')}
               aria-expanded={expanded}
               onClick={() => {
                 if (expanded) opened.delete(first)
@@ -495,7 +498,11 @@ function TurnRows({
                 expand(!expanded)
               }}
             >
-              {title}{' '}
+              {!end && running && <i className="dot active" aria-hidden />}
+              {title}
+              {!end && running && folded && latestTool?.tool && (
+                <span className="latest">· {latestTool.tool}</span>
+              )}{' '}
               {!!errors && (
                 <span className="red">
                   {errors} tool {errors === 1 ? 'error' : 'errors'}
@@ -573,13 +580,20 @@ export const Messages = memo(function Messages({
   })
 })
 export function Approve({ a, id }: { a: Approval; id: string }) {
+  const [issue, showIssue] = useState('')
   const [answers, set] = useState<Record<string, string>>({})
   const questions =
     a.tool === 'AskUserQuestion' && Array.isArray(a.input.questions)
       ? a.input.questions.filter((q) => typeof q?.question === 'string')
       : []
-  const send = (allow: boolean) =>
-    window.base.approve(id, a.requestId, allow, questions.length ? answers : undefined)
+  async function send(allow: boolean) {
+    showIssue('')
+    try {
+      await window.base.approve(id, a.requestId, allow, questions.length ? answers : undefined)
+    } catch (e) {
+      showIssue(String(e).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, ''))
+    }
+  }
   return (
     <section className="approve">
       <header>
@@ -631,6 +645,11 @@ export function Approve({ a, id }: { a: Approval; id: string }) {
             </div>
           ))}
         </div>
+      )}
+      {issue && (
+        <p className="ownerIssue" role="alert">
+          {issue}
+        </p>
       )}
       <footer>
         <button onClick={() => send(false)}>Deny</button>

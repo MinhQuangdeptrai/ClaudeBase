@@ -1,0 +1,25 @@
+.agy-swarm,
+.agy-swarm-indicator,
+.agy-swarm-panel h3 {
+  color: #8ab4f8;
+}
+.agy-swarm .switch {
+  margin-left: auto;
+}
+.agy-swarm .switch[aria-checked='true'] {
+  background: #8ab4f8;
+}
+.agy-swarm-panel {
+  padding: 16px;
+}
+.agy-swarm-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agy-swarm-panel p {
+  color: var(--sub);
+}
+.agy-swarm-panel kbd {
+  margin-left: auto;
+}

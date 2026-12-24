@@ -3,26 +3,42 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Copy, Eraser, RotateCcw, SquareTerminal, Trash2 } from 'lucide-react'
 import type { TerminalEvent } from './terminal'
+import { NATIVE_SWARM_BOARD_KEY, nativeAgyBoardHint } from './swarm'
 
 interface Props {
   cwd: string
   visible: boolean
   onChat?: () => void
+  onInputReady?: () => void
   onClose: () => void
   native?: import('./api').NativeLaunch
   onExit?: (code: number, reason?: string) => void
   command?: string
+  swarmBoardRequest?: number
 }
 
 export function TerminalView(props: Props) {
   return <Session key={props.cwd + ':' + props.native?.id} {...props} />
 }
 
-function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Props) {
+function Session({
+  cwd,
+  visible,
+  onChat,
+  onClose,
+  native,
+  onExit,
+  onInputReady,
+  command,
+  swarmBoardRequest,
+}: Props) {
   const claude = !!native
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const id = useRef('')
+  const agy = !!native && 'runtime' in native && native.runtime === 'agy'
+  const boardHandled = useRef<number>(undefined)
+  const [boardReady, setBoardReady] = useState(false)
   const [mounted, mount] = useState(visible || claude)
   const [restart, reload] = useState(0)
   const [status, setStatus] = useState('Starting…')
@@ -43,6 +59,7 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
     if (!el || !mounted || !cwd) return
     let closed = false
     setStatus('Starting…')
+    setBoardReady(false)
     end(false)
     selected(false)
     confirm('')
@@ -130,6 +147,18 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
     })
     const waiting: TerminalEvent[] = []
     let starting = true
+    let nativeBoardAvailable = false
+    function checkNativeBoard() {
+      if (closed || nativeBoardAvailable) return
+      const buffer = terminal.buffer.active
+      for (let n = buffer.baseY + Math.max(0, terminal.rows - 14); n < buffer.baseY + terminal.rows; n++) {
+        if (nativeAgyBoardHint(buffer.getLine(n)?.translateToString(true))) {
+          nativeBoardAvailable = true
+          setBoardReady(true)
+          break
+        }
+      }
+    }
     const receive = (event: TerminalEvent) => {
       if (closed) return
       if (starting) {
@@ -138,7 +167,7 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
       }
       if (event.id !== id.current) return
       if (event.data) {
-        terminal.write(event.data)
+        terminal.write(event.data, agy && !nativeBoardAvailable ? checkNativeBoard : undefined)
         setStatus('')
       }
       if (event.exit !== undefined) {
@@ -161,6 +190,7 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
         for (const event of waiting) receive(event)
         waiting.length = 0
         if (id.current) {
+          onInputReady?.()
           if (el.clientWidth) terminal.focus()
           return api.terminalResize(key, terminal.cols, terminal.rows)
         }
@@ -194,6 +224,29 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
     if (visible) terminal.focus()
     else terminal.blur()
   }, [visible])
+  function openBoard() {
+    if (!agy || !id.current || status) return
+    void api
+      .terminalInput(id.current, NATIVE_SWARM_BOARD_KEY)
+      .catch(() => warn('Unable to open the native Swarm Board.'))
+    term.current?.focus()
+  }
+  useEffect(() => {
+    if (
+      !agy ||
+      !visible ||
+      !boardReady ||
+      status ||
+      !swarmBoardRequest ||
+      boardHandled.current === swarmBoardRequest
+    )
+      return
+    const timer = setTimeout(() => {
+      boardHandled.current = swarmBoardRequest
+      openBoard()
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [agy, visible, boardReady, status, swarmBoardRequest])
   const insert = claude && command && /^[a-zA-Z][a-zA-Z0-9_:-]{0,79}$/.test(command) ? command : ''
   return (
     <section
@@ -206,7 +259,7 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
     >
       <div className="term-actions">
         <SquareTerminal />
-        <strong>{claude ? 'Native CLI · Input owner' : 'PowerShell'}</strong>
+        <strong>{agy ? 'Antigravity' : claude ? 'Claude Code' : 'PowerShell'}</strong>
         {status && <span role="status">{status}</span>}
         <div />
         {ended && !native && (
@@ -227,6 +280,25 @@ function Session({ cwd, visible, onChat, onClose, native, onExit, command }: Pro
         >
           <Eraser />
         </button>
+        {agy && (
+          <button onClick={openBoard} disabled={!!status} title="Send Antigravity's native Alt+S shortcut">
+            Swarm Board
+          </button>
+        )}
+        {native && (
+          <button
+            disabled={!!status}
+            title="Send Ctrl+C to this Native CLI"
+            onClick={() => {
+              if (id.current)
+                void api
+                  .terminalInput(id.current, '\x03')
+                  .catch(() => warn('Could not interrupt this terminal.'))
+            }}
+          >
+            Interrupt
+          </button>
+        )}
         {native ? (
           <button onClick={onChat} title="Keep Native CLI running">
             View Chat

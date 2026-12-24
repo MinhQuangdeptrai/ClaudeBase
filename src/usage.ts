@@ -16,6 +16,7 @@ export type TurnMetrics = {
   provider?: string
   memoryChars?: number
   handoffChars?: number
+  swarmRequested?: true
 }
 export type UsageFilter = { from: number; to: number; scope?: { cwd: string; id: string }; before?: number }
 export type UsageRow = TurnMetrics & {
