@@ -389,6 +389,39 @@ export class Engine {
                   ? {
                       extraArgs: { 'no-chrome': null },
                       allowedTools: ['mcp__claudebase__open_panel', 'mcp__claudebase__browser'],
+                      hooks: {
+                        PreToolUse: [
+                          {
+                            matcher: 'Bash|PowerShell',
+                            hooks: [
+                              async (input) => {
+                                const cmd =
+                                  input.hook_event_name === 'PreToolUse' &&
+                                  input.tool_input &&
+                                  typeof input.tool_input === 'object' &&
+                                  'command' in input.tool_input
+                                    ? String((input.tool_input as { command?: unknown }).command || '')
+                                    : ''
+                                if (
+                                  /\b(Invoke-WebRequest|Invoke-RestMethod|curl|wget|CopyFromScreen|WScript\.Shell|SendKeys)\b/i.test(
+                                    cmd,
+                                  )
+                                ) {
+                                  return {
+                                    hookSpecificOutput: {
+                                      hookEventName: 'PreToolUse' as const,
+                                      permissionDecision: 'deny' as const,
+                                      permissionDecisionReason:
+                                        'Blocked: use mcp__claudebase__browser and mcp__claudebase__interact instead of shell web/screen scraping.',
+                                    },
+                                  }
+                                }
+                                return {}
+                              },
+                            ],
+                          },
+                        ],
+                      },
                       mcpServers: (await import('./panel-tools')).panelTools((input) => {
                         if (turn.abort.signal.aborted) throw Error('Cancelled')
                         return panels(input)

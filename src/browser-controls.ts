@@ -56,16 +56,30 @@ export function pageAction(input: PageAction, lease: string) {
   }
   const usable = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect()
-    return (
-      rect.width > 0 &&
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.top < innerHeight &&
-      rect.left < innerWidth &&
-      rect.right > 0 &&
-      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
-      !el.closest('[hidden],[inert],[aria-hidden="true"]')
+    if (
+      !(
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.bottom > 0 &&
+        rect.top < innerHeight &&
+        rect.left < innerWidth &&
+        rect.right > 0 &&
+        el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+        !el.closest('[hidden],[inert]')
+      )
     )
+      return false
+    if (el.getAttribute('aria-hidden') === 'true') return false
+    const ariaHidden = el.closest('[aria-hidden="true"]')
+    if (ariaHidden) {
+      const inDialog = el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog[open]')
+      if (inDialog && ariaHidden.contains(inDialog)) return true
+      const cx = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2
+      const cy = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2
+      const hit = document.elementFromPoint(cx, cy)
+      return !!hit && (el.contains(hit) || hit.closest('button,a,label,[role=button]') === el)
+    }
+    return true
   }
   const field = (el: HTMLElement) =>
     el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement

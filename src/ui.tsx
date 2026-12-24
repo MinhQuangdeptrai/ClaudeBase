@@ -433,7 +433,7 @@ function App() {
       void api.panelReady(token, false)
       showPanel(undefined)
     }
-    if (!c || c.id !== id || !enabled || !active(c) || view || err || drag || c.status === 'stopping')
+    if (!c || c.id !== id || !enabled || !active(c) || view || drag || c.status === 'stopping')
       return reject()
     if (panel === 'Side Chat' && draft) {
       if (!secondary || secondary.draft || active(secondary)) return reject()
@@ -2900,7 +2900,7 @@ function App() {
                 cwd={cwd}
                 chat={c}
                 contextChanged={paint}
-                blocked={view === 'Context' || (!!view && !floating) || !!err || drag}
+                blocked={view === 'Context' || (!!view && !floating) || drag}
                 refresh={refresh}
                 attach={(name) => {
                   if (c) {
